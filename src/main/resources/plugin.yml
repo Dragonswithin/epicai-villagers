@@ -1,0 +1,28 @@
+# Paper plugin descriptor for the EpicAI Villagers behavior pack; depends only on EpicAI-Core.
+# EpicAI-Guilds is optional: when installed it is enabled first, so its shop prices serve as the trade catalog.
+name: EpicAI-Villagers
+prefix: EpicAI Villagers
+version: ${version}
+main: ai.epic.villagers.EpicAiVillagersPlugin
+api-version: "26.3"
+description: Optional village-character behaviors powered by EpicAI-Core.
+authors: [EpicAI]
+load: POSTWORLD
+depend:
+  - EpicAI-Core
+softdepend:
+  - EpicAI-Guilds
+commands:
+  epicaivillagers:
+    description: Inspect Villagers-owned residents, recover death replacements, manage village hostility, and choose whether to see resident labels.
+    usage: /epicaivillagers <status|residents|dump <village key>|forget <village key> [fingerprint]|forget list|forget restore <village key>|wishes <name>|walls|plan|run|recover|park|unpark|hostility <list|pardon <player>>|melee <actor id prefix> <on|off>|meet <resident> <resident>|meet near [within <seconds>]|trade <near|stage|buyer>|trader [send [village]|send-as <name>]|barricades [x y z]|guards [x y z]|kit <actor id prefix>|unkit <actor id prefix> <x> <y> <z>|activity-log [on|off]|labels <on|off>>
+permissions:
+  epicai.villagers.replacements:
+    description: Inspect and manage Villagers-owned NPC population and death replacements.
+    default: op
+  epicai.villagers.labels:
+    description: Choose whether you see residents' overhead labels when per-player labels are on.
+    default: true
+  epicai.villagers.defence.exempt:
+    description: Never offend a village; guards do not warn or hunt players with this permission.
+    default: false

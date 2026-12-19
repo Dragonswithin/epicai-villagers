@@ -1,0 +1,10 @@
+# Paper plugin descriptor for the standalone innkeeper example; depends only on EpicAI-Core.
+name: EpicAIInnkeeperExample
+version: ${version}
+main: ai.epic.examples.innkeeper.InnkeeperExamplePlugin
+api-version: "26.3"
+description: Minimal innkeeper behavior plugin using EpicAI-Core without EpicAI Villagers.
+authors: [EpicAI]
+load: POSTWORLD
+depend:
+  - EpicAI-Core

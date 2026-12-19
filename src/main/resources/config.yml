@@ -1,0 +1,177 @@
+# EpicAI Villagers configuration. Copied to plugins/EpicAI-Villagers/config.yml on first start;
+# a change takes effect at the next server start.
+
+labels:
+  # Where residents' names and professions are shown.
+  #   false (default): on each mannequin's own name tag, which every player sees.
+  #   true: in a Core overhead label riding the resident (EpicAI-Core API 2.29), which each
+  #         player can hide for themselves with /epicaivillagers labels off; the name tag is
+  #         then hidden. Core can only hide a whole label, so there is no name-only mode.
+  per-player: false
+
+greetings:
+  # How long, in ticks (20 ticks = 1 second), a resident a player right-clicks stops and turns
+  # to face that player. A resident on guard duty, asleep or heading to bed, fleeing or
+  # escaping harm, or held for a conversation by another plugin is not greeted, and another
+  # plugin's conversation hold always takes over a greeting. 0 turns greetings off; at most 600.
+  # Default 100.
+  hold-ticks: 100
+
+conversations:
+  # The longest a conversation another plugin (EpicAI-Minds) holds a resident for lasts, in minutes, from its start
+  # whatever its renewals. Its grace (below) before it ends, the hold is given an end notice (talk_time_up), so the
+  # resident can take its leave in its own words. 1 to 30; default 10.
+  max-minutes: 10
+  # How long, in ticks (20 = 1 second), a conversation given an end notice still stands before it ends, for its
+  # talk_time_up, day_over and feeds_neighbour notices, so the other plugin's goodbye can be said; village_alarmed ends
+  # it at once. 20 to 1200; default 240 (12 s: on the test server the model answered within 5.7 s at p99 and 10.6 s at most).
+  leaving-grace-ticks: 240
+
+livestock:
+  # Whether shepherds, ranchers, and swineherds tend the animals within 32 blocks of their
+  # village: shepherds shear ready sheep and store the wool in a village chest, and each keeper
+  # breeds its own kind (sheep, cows, pigs) with feed it carries or takes from a village chest
+  # while fewer than 8 of that kind live there. Named or leashed animals are never touched.
+  # Weavers shear ready sheep and store the wool too, and breed none; crafters make string of it.
+  # EpicAI-Core has no operator switch for these entity interactions, so this one is Villagers'.
+  #   false (default): keepers visit village features like any resident.
+  #   true: keepers work their herds.
+  # It also lets free crop farmers build seven-by-seven, real-material fence-and-gate pens,
+  # after their existing food-work priority. Pen stocking and the later pen herd lifecycle
+  # remain separate work; the existing keeper breeding/shearing above keeps its own rules.
+  enabled: false
+
+residents:
+  # How hostile mobs treat residents (EpicAI-Core API 2.91 for player).
+  #   player (default): every mob that hunts players hunts residents the same way, so skeletons,
+  #     strays, spiders, creepers and witches come for them too, and phantoms go for a resident
+  #     that has not slept in a bed for three nights (72000 ticks); the nearest of a player and a
+  #     resident is chosen. Creepers break blocks as at players while mob_griefing is on.
+  #   villager: only mobs that hunt vanilla villagers (the zombie family and raiders) hunt them.
+  # Every resident is brought to this mode within seconds of the server start.
+  mob-targeting: player
+
+requests:
+  # Which resident requests a plugin such as EpicAI-Minds may ask of a resident for the player
+  # talking to it (Villagers API 2.3). Villagers checks every request against its own rules and
+  # carries it out itself; a kind left out of this list is refused (kind_disabled).
+  #   follow     follow the player
+  #   stay       stop and face the player
+  #   come_here  walk to the player once
+  #   go_to      walk to the village bell, a workstation, a chest, home, or another resident
+  #   give       walk to the player and hand it items the resident can spare
+  #   take       walk to the player and take items the player agreed to give
+  #   trade      swap items with the player; the player must agree to its side
+  #   fight      fight a hostile mob the resident sees (never a player or another resident)
+  #   defend     follow the player and fight hostile mobs within 10 blocks of it
+  #   lead       lead the player to a place go_to could reach, stopping while the player falls more than
+  #              12 blocks behind, giving up after 30 seconds behind, then waiting there for it; never to a
+  #              place more than 12 blocks above or below the village's height
+  #   sell_from_store  sell the player goods the village's chests spare above what the village keeps, at
+  #              Villagers' price; the resident fetches them from chests within 12 blocks of the village's
+  #              height, then trades them; the player must agree to its side; what is not sold goes back
+  #   craft_to_order  a crafter makes the player an item from materials the player hands over and the
+  #              rest from its own pockets and the village's chests, and sells it at Villagers' price;
+  #              only while no order or need of its own village waits; the player must agree to its side
+  #   hire       be hired by the player for whole minutes, up to 20: guard it (a guard, or one armed)
+  #              or carry for it; paid at the start at Villagers' wage; ends at its time, at dusk
+  #              for a non-guard, at the hunger edge, on an alarm or a call to duty, 12 blocks above or
+  #              below the village's height or 96 blocks from its centre, or when the player leaves
+  #   plant      plant a sapling or crop seed on the block the player looks at: the player's own for
+  #              nothing, or one the village's chests spare at Villagers' price; only on soil it grows
+  #              on, within 12 blocks of the village's height and 96 of its centre, never on a path,
+  #              plot, frame, building, doorway, bed, feature, quarry, pit or the wall line
+  #   place      place up to 8 plain blocks the player hands over (planks, logs, cobblestone, stone,
+  #              stone bricks, bricks, slabs, fences) in a short line where the player looked, or one
+  #              torch or lantern; in air on solid ground, never replacing a block, beside a door or
+  #              where the village keeps clear; within 12 blocks of the village's height and 96 of its
+  #              centre; unused blocks go back
+  # Default: follow, stay, come_here, go_to, give, trade, lead, sell_from_store, craft_to_order, hire,
+  # plant, place (take, fight and defend are off).
+  enabled-kinds:
+    - follow
+    - stay
+    - come_here
+    - go_to
+    - give
+    - trade
+    - lead
+    - sell_from_store
+    - craft_to_order
+    - hire
+    - plant
+    - place
+
+mining:
+  # How many blocks each miner digs in its village's quarry in one Minecraft day (24000 ticks),
+  # ores along a vein included. Miners dig a stepped pit just outside the village wall, then a
+  # one-wide stair down to y 16 with short side branches, mining every ore they meet that their
+  # pickaxe can harvest, and store what they bring up in the village's chests. 1 to 1000.
+  # Default 60.
+  blocks-per-day: 60
+
+storage:
+  # How many items of each kind a village keeps in its storage chests before the residents who
+  # make them pause: miners stop picking up stone (they keep digging while some ore still has
+  # room), foresters fell no new trees, farmers leave ripe crops in the field. Work starts again
+  # once the stock falls to three quarters of the cap. Counts are items across all of a village's
+  # chests. A key is a group (stone: cobblestone and every other stone a miner brings back; dirt;
+  # sand; coal: coal and charcoal; logs; planks; food: everything residents eat) or an item key
+  # such as minecraft:raw_iron. 0 means none is kept.
+  default-cap: 64
+  caps:
+    stone: 1024
+    dirt: 128
+    sand: 128
+    minecraft:gravel: 128
+    logs: 256
+    planks: 256
+    coal: 128
+    food: 128
+    minecraft:raw_iron: 128
+    minecraft:raw_copper: 128
+    minecraft:raw_gold: 64
+    minecraft:redstone: 64
+    minecraft:lapis_lazuli: 64
+    minecraft:diamond: 32
+    minecraft:emerald: 32
+
+fishing:
+  # Whether a village's fisherman, or one resident with no work of its own where it has none, fishes by day in water
+  # near the village through EpicAI-Core's FISH action, keeping the whole catch and storing it.
+  # A fisher needs a rod: three sticks and two string, made by a crafter or got by trade; nothing is given.
+  #   true (default): villages fish where they have fishable water and a rod.
+  #   false: nobody fishes.
+  enabled: true
+
+leisure:
+  # Whether residents act on the friends and pastimes a consumer such as EpicAI-Minds sets for them (Villagers API 3.3):
+  # in free time only (awake, fed, by day, off duty, no alarm, within 12 blocks of the village's height), a resident may
+  # walk to a friend of its village and stop to talk, call on a neighbour, walk out across the village, sit by the
+  # village's water, or fish with a rod it carries. Nothing waits on the consumer.
+  # Off by default since 2026-11-15 (Minds, as director): a leisure walk-out took a miner off his mountain village and
+  # he died of a fall; it stays off until the bounds that keep outings at the village's level are reviewed.
+  #   true: residents with friends or pastimes set use their free time for them.
+  #   false (default): every resident behaves as with none set.
+  enabled: false
+
+growth:
+  # Whether the crops above a village's fields, plots and gardens, and the saplings its foresters planted, keep growing
+  # while no player is near. Minecraft grows a block only in a chunk a player or a resident's body
+  # keeps ticking; for every other cell Villagers asks EpicAI-Core to apply the random ticks vanilla would have given it
+  # over the time the villages were awake, at the world's randomTickSpeed, never in a chunk already ticking. Nothing is
+  # credited while the villages rest with nobody online.
+  #   true (default): unattended cells grow at vanilla's average rate.
+  #   false: they grow only near a player or a resident, as in vanilla.
+  unattended-enabled: true
+
+logging:
+  # Whether residents' activity goes to the console: what each one starts, finishes, waits for or
+  # is refused (crafting steps, farm plots, felling, quarry digs, berry picks), and each pass's
+  # runtime update and survey counts. Warnings and errors, lifecycle lines, deaths, replacements
+  # and the villages resting while no player is online are logged either way.
+  #   false (default): activity lines are not written; about 30 a minute on a busy server.
+  #   true: every activity line is written, for a test window.
+  # /epicaivillagers activity-log on|off switches it at once, and the choice is kept across restarts in villagers.db;
+  # this value sets it only until an operator first chooses.
+  activity: false
