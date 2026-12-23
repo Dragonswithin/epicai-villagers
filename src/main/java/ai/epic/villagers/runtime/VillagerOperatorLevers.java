@@ -10,13 +10,13 @@ import java.util.Set;
 import org.bukkit.Bukkit;
 
 /**
- * The operator's levers and reports of the running village behaviours ({@code /epicaivillagers plan} with its food report by village, {@code meet},
- * {@code trade}, {@code trader}, {@code guards}, {@code barricades}, {@code melee}), taken out of
- * {@link VillagerRuntimeHost}, which composes the owners and runs the ordered pass.
+ * The operator's levers and reports of the running village behaviours ({@code /epicaivillagers plan}, whose report is
+ * {@link VillagerPlanReport}, {@code meet}, {@code trade}, {@code trader}, {@code guards}, {@code barricades}, {@code melee}),
+ * taken out of {@link VillagerRuntimeHost}, which composes the owners and runs the ordered pass.
  *
  * <p>Each lever finds the village or residents an operator means in the host's latest capture and passes the call
  * to the owner whose work it is, with the sets that owner needs (alarmed villages, residents in a reflex, residents
- * busy elsewhere); each report reads owners and the capture and changes nothing. Nothing is decided here that the
+ * busy elsewhere); each report reads owners and the capture. Nothing is decided here that the
  * owners do not decide. What only the host knows, its captures, who is busy and how its passes ran, is read through
  * {@link Host} at the time of each call. Server-thread only; it reads the server tick from Bukkit.</p>
  */
@@ -57,15 +57,7 @@ public final class VillagerOperatorLevers {
     private final Host host;
     private final VillagerTravellingTraders traders;
     private final VillagerReflexEpisodes episodes;
-    private final VillagerConstruction construction;
-    private final VillagerDirtPit dirtPit;
-    private final VillagerFarmBuilding farmBuilding;
-    private final VillagerForestWorkCoordinator forests;
-    private final VillagerWishlists wishlists;
-    private final VillagerActivityLogger activity;
     private final VillagerGuardPatrolCoordinator guards;
-    private final VillagerFeatureRoamCoordinator roam;
-    private final VillagerDailyRhythmCoordinator rhythm;
     private final VillagerResidentReconciler reconciler;
     private final VillagerResidentEncounters encounters;
     private final VillagerVillageAlert alert;
@@ -74,7 +66,7 @@ public final class VillagerOperatorLevers {
     private final VillagerGuardPosts guardPosts;
     private final VillagerRallyPoints rally;
     private final EpicAiCoreApi api;
-    private final VillagerFoodReport food;
+    private final VillagerPlanReport plan;
 
     /**
      * Creates the levers over the host's owners.
@@ -82,15 +74,7 @@ public final class VillagerOperatorLevers {
      * @param host the host's captures, busy sets and pass counts
      * @param traders the travelling traders
      * @param episodes residents inside a Core reflex
-     * @param construction the builders, for each village's plan
-     * @param dirtPit the dirt pits
-     * @param farmBuilding the farm plots
-     * @param forests the foresters, for a village's trees
-     * @param wishlists residents' wishlists
-     * @param activity the activity log
      * @param guards the patrols
-     * @param roam the strolls
-     * @param rhythm the walks home and to bed
      * @param reconciler residents' Core settings
      * @param encounters the encounters
      * @param alert the villages' alarms
@@ -99,21 +83,13 @@ public final class VillagerOperatorLevers {
      * @param guardPosts the guards' raid posts
      * @param rally the gather stances
      * @param api Core, for stocking a staged trade
-     * @param food where each village's food is and is not
+     * @param plan the report of how the villages run and what each has to do
      */
     VillagerOperatorLevers(
         final Host host,
         final VillagerTravellingTraders traders,
         final VillagerReflexEpisodes episodes,
-        final VillagerConstruction construction,
-        final VillagerDirtPit dirtPit,
-        final VillagerFarmBuilding farmBuilding,
-        final VillagerForestWorkCoordinator forests,
-        final VillagerWishlists wishlists,
-        final VillagerActivityLogger activity,
         final VillagerGuardPatrolCoordinator guards,
-        final VillagerFeatureRoamCoordinator roam,
-        final VillagerDailyRhythmCoordinator rhythm,
         final VillagerResidentReconciler reconciler,
         final VillagerResidentEncounters encounters,
         final VillagerVillageAlert alert,
@@ -122,20 +98,12 @@ public final class VillagerOperatorLevers {
         final VillagerGuardPosts guardPosts,
         final VillagerRallyPoints rally,
         final EpicAiCoreApi api,
-        final VillagerFoodReport food
+        final VillagerPlanReport plan
     ) {
         this.host = Objects.requireNonNull(host, "host");
         this.traders = Objects.requireNonNull(traders, "traders");
         this.episodes = Objects.requireNonNull(episodes, "episodes");
-        this.construction = Objects.requireNonNull(construction, "construction");
-        this.dirtPit = Objects.requireNonNull(dirtPit, "dirtPit");
-        this.farmBuilding = Objects.requireNonNull(farmBuilding, "farmBuilding");
-        this.forests = Objects.requireNonNull(forests, "forests");
-        this.wishlists = Objects.requireNonNull(wishlists, "wishlists");
-        this.activity = Objects.requireNonNull(activity, "activity");
         this.guards = Objects.requireNonNull(guards, "guards");
-        this.roam = Objects.requireNonNull(roam, "roam");
-        this.rhythm = Objects.requireNonNull(rhythm, "rhythm");
         this.reconciler = Objects.requireNonNull(reconciler, "reconciler");
         this.encounters = Objects.requireNonNull(encounters, "encounters");
         this.alert = Objects.requireNonNull(alert, "alert");
@@ -144,7 +112,7 @@ public final class VillagerOperatorLevers {
         this.guardPosts = Objects.requireNonNull(guardPosts, "guardPosts");
         this.rally = Objects.requireNonNull(rally, "rally");
         this.api = Objects.requireNonNull(api, "api");
-        this.food = Objects.requireNonNull(food, "food");
+        this.plan = Objects.requireNonNull(plan, "plan");
     }
 
     /**
@@ -179,82 +147,9 @@ public final class VillagerOperatorLevers {
             this.episodes.actorIds(), this.host.busyForEncounters().keySet()));
     }
 
-    /** @return each village's plan and the ground it has to mend, a line each, for {@code /epicaivillagers plan} */
+    /** @return how the villages run and what each has to do, for {@code /epicaivillagers plan} ({@link VillagerPlanReport#lines}) */
     public List<String> planSummary() {
-        final List<String> lines = new java.util.ArrayList<>(this.runtimeLines());
-        // Where the food is and is not, village by village, before the plans.
-        lines.addAll(this.food.lines(this.host.dutyCapture()));
-        lines.addAll(this.construction.planSummary());
-        lines.addAll(this.dirtPit.lines(village -> village));
-        // Where each village's plots lie and where the next could lie at water, for weighing plots laid out at water.
-        this.host.dutyCapture().villages().values().stream().sorted(java.util.Comparator.comparing(VillagerResidentCapture.Village::key))
-            .forEach(village -> {
-                lines.add(village.key() + ": farm plot places");
-                lines.addAll(this.farmBuilding.waterPlaces().places(village, VillagerFarmWaterPlaces.paperGround()));
-                this.farmBuilding.frameWait(village.key()).ifPresent(lines::add);
-                lines.addAll(this.farmBuilding.plotsLack(village));
-                lines.add(this.toolsLacked(village.key()));
-                lines.add(this.forests.treesLine(village.key(), village.center()));
-            });
-        return lines;
-    }
-
-    /**
-     * Says whether the passes run and who has the residents, so an operator can tell villages that do nothing from
-     * villages whose lines are not written (Minds, 2026-11-12): when a pass last began, last ran through and last
-     * rested, how many failed, the residents by daily phase, and how many each owner drove at the last pass.
-     */
-    private List<String> runtimeLines() {
-        final long now = Bukkit.getCurrentTick();
-        final java.util.function.LongFunction<String> ago = tick -> tick == Long.MIN_VALUE ? "never" : (now - tick) + " ticks ago";
-        final java.util.Map<String, Integer> phases = new java.util.TreeMap<>();
-        int onDuty = 0;
-        final java.util.Map<String, Integer> sleepers = new java.util.TreeMap<>();
-        for (VillagerResidentView view : this.host.dutyCapture().residents()) {
-            phases.merge(view.phase().name().toLowerCase(java.util.Locale.ROOT), 1, Integer::sum);
-            onDuty += view.onDuty() ? 1 : 0;
-            if (view.phase() == ai.epic.villagers.api.VillagerDailyPhase.SLEEPING) {
-                sleepers.merge(view.professionId() + " " + view.resident().scheduleKind().name().toLowerCase(java.util.Locale.ROOT), 1, Integer::sum);
-            }
-        }
-        final String driven = this.host.lastHolders().entrySet().stream().filter(entry -> !entry.getValue().isEmpty())
-            .map(entry -> entry.getKey() + " " + entry.getValue().size()).collect(java.util.stream.Collectors.joining(", "));
-        return List.of(
-            "runtime: a pass began " + ago.apply(this.host.lastPassBegan()) + ", last ran through " + ago.apply(this.host.lastPassEnded())
-                + ", last rested or was parked " + ago.apply(this.host.lastPassIdle()) + ", " + this.host.passesFailed() + " failed since the start; activity log "
-                + (this.activity.enabled() ? "on" : "off") + "; " + this.activity.tally() + " (in the server log under the tag ending \".activity\").",
-            "runtime: " + this.host.dutyCapture().residents().size() + " residents in the capture" + (this.host.dutyCapture().complete() ? "" : " (not complete)")
-                + ", by phase " + phases + (sleepers.isEmpty() ? "" : ", asleep by role and schedule " + sleepers) + ", " + onDuty
-                + " on duty; driven at the last pass: " + (driven.isEmpty() ? "nobody" : driven)
-                + "; working " + this.host.working().size() + ", guards patrolling " + this.guards.activeActorIds().size() + ", strolling "
-                + this.roam.activeActorIds().size() + ", going home or to bed " + this.rhythm.activeActorIds().size() + "."
-        );
-    }
-
-    /**
-     * Sums the tools and weapons a village's residents need and do not carry, from their wishlists, so an operator
-     * sees a village stuck for a first tool without reading every resident (Minds, 2026-11-12).
-     */
-    private String toolsLacked(final String villageKey) {
-        final java.util.Map<String, Integer> lacked = new java.util.TreeMap<>();
-        int residents = 0;
-        int unread = 0;
-        for (VillagerResidentView view : this.host.dutyCapture().residents()) {
-            if (!view.villageKey().equals(villageKey)) {
-                continue;
-            }
-            residents++;
-            final java.util.Optional<List<ai.epic.villagers.api.VillagerWish>> wishes = this.wishlists.wishes(view.actorId()).value();
-            unread += wishes.isEmpty() ? 1 : 0;
-            wishes.orElse(List.of()).stream()
-                .filter(wish -> wish.kind() == ai.epic.villagers.api.VillagerWishKind.NEED && wish.held() == 0
-                    && (wish.purpose() == ai.epic.villagers.api.VillagerWishPurpose.TOOL
-                        || wish.purpose() == ai.epic.villagers.api.VillagerWishPurpose.WEAPON))
-                .forEach(wish -> lacked.merge(ai.epic.villagers.role.VillagerNeedsPolicy.kindName(wish), 1, Integer::sum));
-        }
-        return "  tools lacked among " + residents + " residents: " + (lacked.isEmpty() ? "none" : lacked.entrySet().stream()
-            .map(entry -> entry.getValue() + " " + entry.getKey()).collect(java.util.stream.Collectors.joining(", ")))
-            + (unread > 0 ? " (" + unread + " wishlists not read)" : "") + ".";
+        return this.plan.lines();
     }
 
     /**

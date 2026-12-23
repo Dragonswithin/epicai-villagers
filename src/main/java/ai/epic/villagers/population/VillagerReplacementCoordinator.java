@@ -67,9 +67,10 @@ import org.bukkit.plugin.java.JavaPlugin;
  * ({@link #retireForgotten}, asked by {@link VillagerForgottenVillages}), nor a guest's place that stands for the bed
  * it did not have ({@link #guestSlots}), and nor does a bed that has become a player's respawn
  * point ({@link VillagerPlayerBedClaims}; no resident takes a player's bed): once
- * the dead body is removed, the debt and the roster row go, so the bed keeps no resident. A living guest's
- * synthetic slot has no bed to retire. When the slot is buried, the original character waits for a checked,
- * dry surface stance in that loaded column. A player claim holds the return and leaves the guest on its journey.
+ * the dead body is removed, the debt and the roster row go, so the bed keeps no resident. None of that costs a living
+ * character its row, whether it has a bed or a guest's synthetic slot: it keeps bed and goods until it is
+ * back. When its place is buried, it is put back at a checked, dry surface stance in that loaded column and waits for one.
+ * A player's claim holds its return until the respawn point moves and leaves a guest on its journey.
  * An observed death takes precedence over an earlier lost-body report for the same guest and withdraws its pending ensure. Each recorded death is reported to the
  * {@link VillagerResidentObserver} so the public event service can retire the identity. A village
  * the host calls alarmed ({@link #holdWhileAlarmed}) and a bed it calls unsafe
@@ -297,7 +298,8 @@ public final class VillagerReplacementCoordinator {
      * replacement from there (a travelling trader on the road, bodiless by design, is left alone,
      * {@link #sparingBodiless}): the unbound actor is removed, a new body is ensured at the next dawn,
      * and it carries nothing, since the inventory was on the lost body. A body that binds again
-     * first clears the debt. No death is reported.
+     * first clears the debt. No death is reported. An actor Core has dropped altogether, as a trader's on the
+     * road, is still found by the roster, which keeps its ID.
      *
      * @param actorId Core actor whose body is missing
      * @param reference Core's recorded position of the body, {@code world,x,y,z}
@@ -306,6 +308,7 @@ public final class VillagerReplacementCoordinator {
     public Optional<QueueResult> recordBodyMissing(final ActorId actorId, final String reference) {
         final VillagerResident resident = this.directory.residentForActor(actorId)
             .or(() -> this.residentByOwnerKey(actorId))
+            .or(() -> this.roster.all().stream().filter(recorded -> recorded.actorId().equals(actorId)).findFirst())
             .orElse(null);
         if (resident == null) {
             return Optional.empty();
@@ -340,7 +343,8 @@ public final class VillagerReplacementCoordinator {
     }
 
     /**
-     * Queues putting back, as itself, a resident Core no longer has an actor for, such as a traveller lost at an unpark.
+     * Queues putting back, as itself, a resident Core no longer has an actor for, such as a traveller lost at an unpark
+     * or one {@link VillagerLostResidents} finds.
      *
      * @param resident the roster's resident
      * @param reference where it was lost, for the log
@@ -574,6 +578,11 @@ public final class VillagerReplacementCoordinator {
             .toList();
     }
 
+    /** @param bedSlotKey a bed slot @return the replacement or put-back owed there, empty when none is */
+    public Optional<VillagerReplacementDebt> debtAt(final String bedSlotKey) {
+        return Optional.ofNullable(this.debts.get(bedSlotKey));
+    }
+
     /** Last recorded admission refusal for the bed, if a check reached it this runtime. */
     public Optional<String> lastAdmissionRefusal(final String bedSlotKey) {
         return this.debts.containsKey(bedSlotKey)
@@ -753,9 +762,12 @@ public final class VillagerReplacementCoordinator {
                 } else {
                     if (!this.nightlyAdmission.open(cluster, this.worldTime.applyAsLong(world))) {
                         this.admissionSpent(debt, this.worldTime.applyAsLong(world));
-                    } else if (!this.safetyHolds(debt, cluster, owner.bedY()) && !this.claims.claimed(world,
-                        debt.owner().bedX(), debt.owner().bedY(), debt.owner().bedZ())) {
-                        if (this.prepare(debt, world, now)) {
+                    } else if (!this.safetyHolds(debt, cluster, owner.bedY())) {
+                        if (this.claims.claimed(world, owner.bedX(), owner.bedY(), owner.bedZ())) {
+                            if (debt.restore()) {
+                                this.logFailureOnce(debt, "put_back_place_claimed", "It waits for a player's respawn point to clear.");
+                            }
+                        } else if (this.prepare(debt, world, now)) {
                             // Read bed geometry on the next pass, after proving it really became loaded.
                             this.waitingForArea = true;
                         }
@@ -790,7 +802,7 @@ public final class VillagerReplacementCoordinator {
             // A replacement whose house is open arrives as a guest in a closed building, and keeps its own bed.
             WorldPosition guestSurface = sheltered;
             if (loaded && !VillagerPhysicalBedScanner.nearSurface(world, owner.bedX(), owner.bedY(), owner.bedZ())) {
-                if (!guestPlace) {
+                if (!debt.restore()) {
                     return this.retire(debt, "lies more than " + VillagerPhysicalBedScanner.MAXIMUM_DEPTH_BLOCKS
                         + " blocks under the surface, too deep for a village home");
                 }
@@ -798,7 +810,7 @@ public final class VillagerReplacementCoordinator {
                 admissionY = world.getHighestBlockYAt(owner.bedX(), owner.bedZ(), HeightMap.MOTION_BLOCKING_NO_LEAVES) + 1;
                 final var stance = VillagerFeatureStandpointResolver.standable(world, owner.bedX(), admissionY, owner.bedZ());
                 if (stance == null) {
-                    this.logFailureOnce(debt, "guest_surface_unavailable", "No dry grounded stance above this guest's place.");
+                    this.logFailureOnce(debt, "put_back_ground_unavailable", "No dry grounded stance above its buried place.");
                     continue;
                 }
                 guestSurface = VillagerWorldPositions.of(stance);
@@ -813,8 +825,8 @@ public final class VillagerReplacementCoordinator {
                 return retired;
             }
             if (this.claimed(world, owner, admissionY, false)) {
-                if (guestPlace) {
-                    this.logFailureOnce(debt, "guest_place_claimed", "This guest waits for a player's respawn point to clear.");
+                if (debt.restore()) {
+                    this.logFailureOnce(debt, "put_back_place_claimed", "It waits for a player's respawn point to clear.");
                     continue;
                 }
                 return this.retire(debt, "is a player's respawn point");
@@ -866,8 +878,8 @@ public final class VillagerReplacementCoordinator {
                     continue;
                 }
                 if (this.claimed(world, owner, admissionY, true)) {
-                    if (guestPlace) {
-                        this.logFailureOnce(debt, "guest_place_claimed", "This guest waits for a player's respawn point to clear.");
+                    if (debt.restore()) {
+                        this.logFailureOnce(debt, "put_back_place_claimed", "It waits for a player's respawn point to clear.");
                         continue;
                     }
                     return this.retire(debt, "is a player's respawn point");

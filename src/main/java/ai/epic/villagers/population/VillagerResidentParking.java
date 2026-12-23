@@ -13,32 +13,26 @@ import ai.epic.core.api.WorldPosition;
 import ai.epic.core.api.inventory.CarriedInventory;
 import ai.epic.core.api.inventory.InventorySnapshot;
 import ai.epic.core.api.mannequin.MannequinService;
-import ai.epic.core.api.mannequin.MannequinSpawnPlacement;
 import ai.epic.villagers.core.VillagerActorListing;
 import ai.epic.villagers.subject.VillageBedOwnerKey;
 import ai.epic.villagers.subject.VillagerOwnership;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.AtomicMoveNotSupportedException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.function.BiFunction;
+import java.util.function.BiPredicate;
 import java.util.function.Function;
+import java.util.function.LongSupplier;
 import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.logging.Logger;
+import java.util.stream.Collectors;
 import org.bukkit.World;
-import org.bukkit.configuration.InvalidConfigurationException;
-import org.bukkit.configuration.file.YamlConfiguration;
 
 /**
  * Takes every Villagers resident's body out of Core and later puts the same characters back,
@@ -46,39 +40,44 @@ import org.bukkit.configuration.file.YamlConfiguration;
  * installed (`/epicaivillagers park` and `unpark`).
  *
  * <p>The state, {@link State#ACTIVE}, {@link State#PARKED}, or {@link State#RESTORING}, is kept
- * in {@value #FILE_NAME}, written atomically before anything changes in Core, so a restart
- * resumes where it was. {@link #park} records {@code PARKED}, has the caller stop every
+ * in {@value #FILE_NAME} ({@link VillagerParkingStore}), written atomically before anything changes in Core, so a
+ * restart resumes where it was. {@link #park} records {@code PARKED}, has the caller stop every
  * behavior and hand over the provisions still queued in Core, cancels those and any restore still
  * queued, and removes every Villagers-owned actor with {@code actors().remove}, which also removes
  * its body (or, for a body in an unloaded chunk, when that chunk next loads) and releases its
  * chunk tickets. The roster, bed claims, and identities stay. While parked, {@link #tick} removes
  * any Villagers actor that still appears, such as one whose spawn completed after the park.
- * {@link #unpark} records {@code RESTORING} and re-ensures each roster resident through
- * {@link VillagerResidentProvisioner} under its own bed-slot owner key, name, and identity, so the
+ * {@link #unpark} records {@code RESTORING}, and {@link VillagerParkedReturns} re-ensures each living roster resident
+ * through {@link VillagerResidentProvisioner} under its own bed-slot owner key, name, and identity, so the
  * same character with the same skin returns. It returns where it stood when parked
  * ({@link VillagerParkedBodies}; a trader or relocating resident at Core's retained road position,
  * {@link #bodilessPlaces}): on that very spot ({@code EXACT_STANCE}), or where Core finds no stance
- * there at Core's nearest safe stance near it, and at its bed only when no place was kept (Minds,
- * 2026-11-13: a park moves nobody). Its health, absorption, food, saturation and exhaustion, the fire it
+ * there at Core's nearest safe stance near it. It returns at its bed when no
+ * place was kept, and after about an hour of failed tries. Its health, absorption, food, saturation and exhaustion, the fire it
  * burns with, its air and its status effects are read and kept with the place and given to the body Core
  * makes at the unpark (Core API 2.119's body state), brought within what Core accepts
  * ({@link VillagerParkedBodies.Vitals#bodyState}): a park heals, feeds, puts out and cures nobody. Once every
- * resident is bound again or its ensure failed, the state returns to {@code ACTIVE}. What each
- * resident carried is kept across the park ({@link VillagerParkedInventories}): {@link #park} reads
+ * resident is bound again or its return was refused, the state returns to {@code ACTIVE}.</p>
+ *
+ * <p>A resident whose return was refused is still missing ({@link #missing}). Its roster
+ * row keeps its bed, its place, health and goods stay kept, and active passes try it again after a growing pause, also
+ * after a restart, until it is back or nobody waits for it any more: where it stood, and from the tenth try on at its bed as
+ * well, with the same health and goods. {@link VillagerParkedReturns} has those rules.
+ * Another park in between keeps its place and its failed tries. A resident that died is not brought back: its replacement
+ * comes as ever.</p>
+ *
+ * <p>What each resident carried is kept across the park ({@link VillagerParkedInventories}): {@link #park} reads
  * Core's committed body or capsule inventory. A simulated actor or an unbound relocating resident needs its
  * stored vitals, inventory and position before the park removes anyone. Those facts are written before removal, and each
  * resident gets its own back ({@code mannequins().ensureLoadout}, exact equipment and topped-up
- * supplies) as soon as its body is bound again, or on a later pass when its ensure failed and the
- * body appears after all. A simulated resident must have a current capsule inventory. The original
- * saved inventory is retained for reconciliation after two restore refusals. An ordinary entry
- * whose character left the roster can be dropped with a warning. Population
- * fill, death replacement, and every runtime behavior run only while {@link #active}, so no bed
- * receives a new character while its resident is away. Server-thread only.</p>
+ * supplies) as soon as its body is bound again, at the unpark or on a later pass. A simulated resident must have a
+ * current capsule inventory. The original saved inventory is retained for reconciliation after two restore refusals.
+ * An ordinary entry is dropped, with a warning, only when its character left the roster. Population
+ * fill, death replacement, and every runtime behavior run only while {@link #active}. Server-thread only.</p>
  */
 public final class VillagerResidentParking {
     /** File name inside the plugin data folder. */
     public static final String FILE_NAME = "parking.yml";
-    static final int SCHEMA_VERSION = 1;
 
     /** Whether residents are in Core. */
     public enum State {
@@ -90,7 +89,7 @@ public final class VillagerResidentParking {
         RESTORING
     }
 
-    private final Path path;
+    private final VillagerParkingStore store;
     private final ActorService actors;
     private final MannequinService mannequins;
     private final ai.epic.core.api.inventory.InventoryService inventory;
@@ -101,16 +100,12 @@ public final class VillagerResidentParking {
     private Predicate<UUID> relocating = identity -> false;
     private BiFunction<UUID, ActorId, Optional<WorldPosition>> bodilessPlaces = (identity, actor) -> Optional.empty();
     private final VillagerResidentRoster roster;
-    private final VillagerResidentProvisioner provisioner;
-    private final Function<UUID, World> worlds;
+    private final VillagerParkedReturns returns;
     private final Logger logger;
-    private final Map<VillageBedOwnerKey, Attempt> restoring = new LinkedHashMap<>();
-    private State parkState;
     private boolean restoreSubmitted;
 
     private VillagerResidentParking(
-        final Path path,
-        final State parkState,
+        final VillagerParkingStore store,
         final ActorService actors,
         final MannequinService mannequins,
         final ai.epic.core.api.inventory.InventoryService inventory,
@@ -122,24 +117,22 @@ public final class VillagerResidentParking {
         final Function<UUID, World> worlds,
         final Logger logger
     ) {
-        this.path = path;
+        this.store = Objects.requireNonNull(store, "store");
         this.inventory = Objects.requireNonNull(inventory, "inventory");
         this.state = Objects.requireNonNull(state, "state");
         this.kept = Objects.requireNonNull(kept, "kept");
         this.bodies = Objects.requireNonNull(bodies, "bodies");
-        this.parkState = parkState;
         this.actors = Objects.requireNonNull(actors, "actors");
         this.mannequins = Objects.requireNonNull(mannequins, "mannequins");
         this.roster = Objects.requireNonNull(roster, "roster");
-        this.provisioner = Objects.requireNonNull(provisioner, "provisioner");
-        this.worlds = Objects.requireNonNull(worlds, "worlds");
         this.logger = Objects.requireNonNull(logger, "logger");
+        this.returns = new VillagerParkedReturns(actors, bodies, store, roster, provisioner, worlds, this::giveBack, logger);
     }
 
     /**
-     * Loads the parking state, {@code ACTIVE} when the file does not exist yet.
+     * Loads the parking state with what is kept of the residents, {@code ACTIVE} when the file does not exist yet.
      *
-     * @param path state file
+     * @param path state file, beside which the kept inventories and bodies lie
      * @param actors Core actor service
      * @param mannequins Core mannequin service, to cancel queued restores and give inventories back
      * @param inventory Core inventory, read before a park removes the actors
@@ -149,7 +142,7 @@ public final class VillagerResidentParking {
      * @param worlds resolves a bed's world, or null when it is not loaded
      * @param logger plugin logger
      * @return the parking owner
-     * @throws IOException when the file cannot be read or names an unknown state or schema
+     * @throws IOException when one of the files cannot be read or trusted
      */
     public static VillagerResidentParking load(
         final Path path,
@@ -162,24 +155,7 @@ public final class VillagerResidentParking {
         final Function<UUID, World> worlds,
         final Logger logger
     ) throws IOException {
-        State state = State.ACTIVE;
-        if (Files.exists(path)) {
-            final YamlConfiguration yaml = new YamlConfiguration();
-            try {
-                yaml.load(path.toFile());
-            } catch (InvalidConfigurationException malformed) {
-                throw new IOException("Unreadable parking state " + path + ": " + malformed.getMessage(), malformed);
-            }
-            if (yaml.getInt("schema-version", SCHEMA_VERSION) != SCHEMA_VERSION) {
-                throw new IOException("Parking state " + path + " uses an unknown schema-version.");
-            }
-            try {
-                state = State.valueOf(yaml.getString("state", "active").toUpperCase(Locale.ROOT));
-            } catch (IllegalArgumentException unknown) {
-                throw new IOException("Parking state " + path + " names an unknown state.", unknown);
-            }
-        }
-        return new VillagerResidentParking(path, state, actors, mannequins, inventory, stateService,
+        return new VillagerResidentParking(VillagerParkingStore.load(path), actors, mannequins, inventory, stateService,
             VillagerParkedInventories.load(path.resolveSibling(VillagerParkedInventories.FILE_NAME)),
             VillagerParkedBodies.load(path.resolveSibling(VillagerParkedBodies.FILE_NAME)), roster, provisioner, worlds, logger);
     }
@@ -196,12 +172,38 @@ public final class VillagerResidentParking {
 
     /**
      * Identifies residents on stored relocation journeys. A registered traveller without a live binding
-     * needs a trustworthy inventory and place even while Core cannot classify it as simulated.
+     * needs a trustworthy inventory and place even while Core cannot classify it as simulated. One that an
+     * unpark cannot bring back is left to its journey's owner.
      *
      * @param relocating whether the character owns a relocation journey
      */
     public void relocating(final Predicate<UUID> relocating) {
         this.relocating = Objects.requireNonNull(relocating, "relocating");
+        this.returns.relocating(relocating);
+    }
+
+    /**
+     * Supplies what is owed at a bed. A dead resident is not brought back, and one whose bed has a debt is left to it.
+     *
+     * @param debts the replacement or put-back owed at a bed slot, empty when none is
+     */
+    public void replacementDebts(final Function<String, Optional<VillagerReplacementDebt>> debts) {
+        this.returns.debts(debts);
+    }
+
+    /**
+     * Supplies the beds players have claimed ({@link VillagerPlayerBedClaims}), at which no resident is made. One whose return is
+     * refused for that is tried again as after any other refusal.
+     *
+     * @param claimed whether a bed in a loaded world is a player's respawn point, none until set
+     */
+    public void claimedBeds(final BiPredicate<World, VillageBedOwnerKey> claimed) {
+        this.returns.claimedBeds(claimed);
+    }
+
+    /** @param clock the wall-clock time in milliseconds, which the pauses between two tries go by */
+    void clock(final LongSupplier clock) {
+        this.returns.clock(clock);
     }
 
     /**
@@ -215,16 +217,17 @@ public final class VillagerResidentParking {
 
     /** @return the current state */
     public State state() {
-        return this.parkState;
+        return this.store.state();
     }
 
     /** @return whether residents live in Core and every behavior may run */
     public boolean active() {
-        return this.parkState == State.ACTIVE;
+        return this.store.state() == State.ACTIVE;
     }
 
     /**
-     * Removes every Villagers resident from Core.
+     * Removes every Villagers resident from Core. One still missing since an earlier unpark stays away with the others; what
+     * is kept of it stays kept, and its failed tries count on at the next unpark.
      *
      * @param stopEverything stops every behavior and returns the provisions population fill and
      *     death replacement still had queued in Core, which are cancelled
@@ -234,38 +237,44 @@ public final class VillagerResidentParking {
      */
     public ParkResult park(final Supplier<List<ActorSpawnRequestId>> stopEverything) throws IOException {
         this.keepInventories();
-        this.save(State.PARKED);
+        this.store.save(State.PARKED);
         for (ActorSpawnRequestId requestId : stopEverything.get()) {
             this.mannequins.cancelSpawn(VillagerOwnership.PLUGIN_KEY, requestId);
         }
-        this.cancelRestores();
+        this.returns.cancel();
+        this.restoreSubmitted = false;
         return this.removeAll();
     }
 
     /**
-     * Starts putting every roster resident back into Core.
+     * Starts putting every living roster resident back into Core.
      *
      * @return whether a restore started; false when residents are not parked
      * @throws IOException when the state cannot be recorded
      */
     public boolean unpark() throws IOException {
-        if (this.parkState != State.PARKED) {
+        if (this.store.state() != State.PARKED) {
             return false;
         }
-        this.save(State.RESTORING);
+        this.store.save(State.RESTORING);
         this.restoreSubmitted = false;
         return true;
     }
 
     /**
-     * Runs one pass: while parked, removes any Villagers actor that appeared; while restoring,
-     * submits the ensures once and then follows them until every resident is back.
+     * Runs one pass: while parked, removes any Villagers actor that appeared; while restoring, asks for everyone once and
+     * follows Core until each resident is back or its return failed; while active, asks again for who is still missing and
+     * gives back the goods still kept. Active passes cost nothing once nobody is missing and nothing is kept.
      *
-     * @return Core calls made this pass
+     * @return what this pass asked of Core
      */
     public int tick() {
-        return switch (this.parkState) {
-            case ACTIVE -> this.kept.identities().isEmpty() ? 0 : this.giveBackLeftovers();
+        return switch (this.store.state()) {
+            case ACTIVE -> {
+                final int asked = this.returns.poll() + this.returns.retry(this.kept.identities()) + this.giveBackLeftovers();
+                this.returns.save();
+                yield asked;
+            }
             case PARKED -> {
                 final ParkResult swept = this.removeAll();
                 if (swept.removed() > 0) {
@@ -279,119 +288,51 @@ public final class VillagerResidentParking {
 
     /** Forgets queued restores; the durable state stays for the next start. */
     public void stop() {
-        this.restoring.clear();
+        this.returns.stop();
         this.restoreSubmitted = false;
     }
 
     private int restore() {
-        int calls = 0;
+        int asked = 0;
         if (!this.restoreSubmitted) {
+            if (!VillagerActorListing.read(this.actors).complete()) {
+                // Core cannot say yet who is there, as while its registry loads after a restart: it would refuse everyone now.
+                return 0;
+            }
             this.restoreSubmitted = true;
-            for (VillagerResident resident : this.roster.all()) {
-                final ApiResult<ai.epic.core.api.actor.ActorSnapshot> present = this.actors.byOwnerKey(resident.owner().ownerKey());
-                if (present.succeeded()) {
-                    this.giveBack(resident, present.value().orElseThrow().actorId());
-                    this.forgetBody(resident.identityId());
-                    continue;
-                }
-                final Optional<WorldPosition> stood = this.bodies.entry(resident.identityId()).map(VillagerParkedBodies.Body::place);
-                final World world = this.worlds.apply(stood.map(WorldPosition::worldId).orElse(resident.owner().worldUuid()));
-                if (world == null) {
-                    this.logger.warning("EpicAI Villagers cannot restore " + resident.identityName()
-                        + ": its world is not loaded.");
-                    continue;
-                }
-                calls++;
-                this.submit(resident, world, stood, true);
-            }
+            asked = this.returns.begin();
         }
-        for (Map.Entry<VillageBedOwnerKey, Attempt> entry : Map.copyOf(this.restoring).entrySet()) {
-            calls++;
-            final Optional<VillagerResident> resident = this.roster.all().stream()
-                .filter(candidate -> candidate.owner().equals(entry.getKey())).findFirst();
-            switch (this.provisioner.poll(entry.getValue().requestId(), entry.getKey())) {
-                case VillagerResidentProvisioner.Pending ignored -> {
-                }
-                case VillagerResidentProvisioner.Ready ready -> {
-                    this.restoring.remove(entry.getKey());
-                    resident.ifPresent(back -> {
-                        this.giveBack(back, ready.actorId());
-                        this.bodyBack(back);
-                    });
-                }
-                case VillagerResidentProvisioner.Failure failure -> {
-                    this.restoring.remove(entry.getKey());
-                    if (resident.isPresent() && entry.getValue().exact()
-                        && VillagerResidentProvisioner.EXACT_STANCE_UNSAFE.equals(failure.code())) {
-                        calls++;
-                        this.submit(resident.orElseThrow(), null, entry.getValue().place(), false);
-                    } else {
-                        this.logger.warning("EpicAI Villagers could not restore the resident of bed "
-                            + entry.getKey().bedSlotKey() + ": " + failure.code());
-                        resident.ifPresent(lost -> this.forgetBody(lost.identityId()));
-                    }
-                }
-            }
-        }
-        if (this.restoring.isEmpty()) {
+        asked += this.returns.poll();
+        this.returns.save();
+        if (this.returns.inFlight() == 0) {
             try {
-                this.save(State.ACTIVE);
-                this.logger.info("EpicAI Villagers residents are back in Core.");
+                this.store.save(State.ACTIVE);
             } catch (IOException failure) {
                 this.logger.severe("EpicAI Villagers could not record the end of a restore: " + failure.getMessage());
+                return asked;
+            }
+            final List<VillagerMissingResident> missing = this.missing();
+            if (missing.isEmpty()) {
+                this.logger.info("EpicAI Villagers residents are back in Core.");
+            } else {
+                this.logger.warning("EpicAI Villagers residents are back in Core except " + missing.size() + ": "
+                    + missing.stream().map(resident -> resident.resident().identityName() + " (" + resident.refusal() + ")")
+                        .collect(Collectors.joining(", "))
+                    + ". Each keeps its bed and goods and is tried again; see /epicaivillagers park status.");
             }
         }
-        return calls;
+        return asked;
     }
 
-    /**
-     * Submits one resident's ensure: at the place it stood, on that very spot first ({@code exact}) and, where
-     * Core finds no stance there, at Core's nearest safe stance near it; at its bed only when no place is kept.
-     */
-    private void submit(final VillagerResident resident, final World bedWorld, final Optional<WorldPosition> stood, final boolean exact) {
-        final VillagerResidentProvisioner.Outcome outcome = stood.isPresent()
-            ? this.provisioner.beginAt(resident.owner(), resident.identityName(), resident.identityId(), stood.orElseThrow(),
-                exact ? MannequinSpawnPlacement.EXACT_STANCE : MannequinSpawnPlacement.SAFE_NEAR_ANCHOR,
-                this.bodies.entry(resident.identityId()).flatMap(VillagerParkedBodies.Body::vitals).map(VillagerParkedBodies.Vitals::bodyState))
-            : this.provisioner.begin(resident.owner(), resident.identityName(), resident.identityId(), bedWorld);
-        switch (outcome) {
-            case VillagerResidentProvisioner.Pending pending ->
-                this.restoring.put(resident.owner(), new Attempt(pending.requestId(), stood, exact && stood.isPresent()));
-            case VillagerResidentProvisioner.Failure failure -> {
-                if (exact && stood.isPresent() && VillagerResidentProvisioner.EXACT_STANCE_UNSAFE.equals(failure.code())) {
-                    this.submit(resident, bedWorld, stood, false);
-                } else {
-                    this.logger.warning("EpicAI Villagers could not restore " + resident.identityName() + ": " + failure.code());
-                    this.forgetBody(resident.identityId());
-                }
-            }
-            case VillagerResidentProvisioner.Ready ignored -> {
-            }
-        }
+    /** @return the residents an unpark could not bring back yet, read without a change; empty while parked */
+    public List<VillagerMissingResident> missing() {
+        return this.store.state() == State.PARKED ? List.of()
+            : this.returns.missing(identityId -> this.kept.entry(identityId).isPresent());
     }
 
-    /** Says where a resident came back and how its body was parked, and forgets the kept body. */
-    private void bodyBack(final VillagerResident resident) {
-        this.bodies.forget(resident.identityId()).ifPresent(body -> this.logger.info("EpicAI Villagers put " + resident.identityName()
-            + " back where it stood, " + (int) Math.floor(body.place().x()) + "," + (int) Math.floor(body.place().y()) + ","
-            + (int) Math.floor(body.place().z()) + body.vitals().map(vitals -> ", with " + vitals.shown()
-                + (vitals.adjusted().isEmpty() ? "" : " (brought within what Core accepts: " + String.join(", ", vitals.adjusted()) + ")"))
-                .orElse(", with what Core gives a new body: Core read no health or hunger at the park") + "."));
-        this.saveBodies();
-    }
-
-    private void forgetBody(final UUID identityId) {
-        if (this.bodies.forget(identityId).isPresent()) {
-            this.saveBodies();
-        }
-    }
-
-    private void saveBodies() {
-        try {
-            this.bodies.save();
-        } catch (IOException failure) {
-            this.logger.severe("EpicAI Villagers could not record the parked bodies: " + failure.getMessage());
-        }
+    /** @param identityId a character @return whether this owner is bringing it back since an unpark */
+    public boolean bringsBack(final UUID identityId) {
+        return this.returns.awaits(identityId);
     }
 
     /**
@@ -438,7 +379,7 @@ public final class VillagerResidentParking {
                 throw new IOException("Core could not read what " + resident.identityName()
                     + " carries before the park (" + carried.code() + ").");
             }
-            if (this.parkState != State.PARKED && this.kept.entry(resident.identityId()).isPresent()
+            if (this.store.state() != State.PARKED && this.kept.entry(resident.identityId()).isPresent()
                     && inventory.map(snapshot -> !snapshot.aggregateCounts().isEmpty() || !snapshot.equipment().isEmpty())
                         .orElseGet(() -> departure.filter(entry -> !entry.carried().isEmpty() || !entry.equipment().isEmpty()).isPresent())) {
                 throw new IOException("Cannot park " + resident.identityName()
@@ -450,6 +391,8 @@ public final class VillagerResidentParking {
         // A refused capture must leave every resident in Core and the active restore queue untouched.
         for (ParkCapture capture : captures) {
             final VillagerResident resident = capture.resident();
+            // Core has it, so it is back: its failed tries of before do not count on after this park.
+            this.store.forget(resident.identityId());
             capture.body().ifPresent(body -> this.bodies.keep(resident.identityId(), body));
             if (this.kept.entry(resident.identityId()).isPresent()) {
                 // A preceding unpark still owes this character its loadout.
@@ -474,17 +417,23 @@ public final class VillagerResidentParking {
     private record ParkCapture(VillagerResident resident, Optional<VillagerParkedBodies.Body> body,
         Optional<InventorySnapshot> inventory, Optional<VillagerParkedInventories.Entry> departure) { }
 
-    /** Reports parked inventory custody by character identity without reading or changing a live actor. */
+    /**
+     * Reports parked inventory custody by character identity without reading or changing a live actor. An entry says
+     * {@code details=recorded} when it has all that Core records of an item, which leaves out some of it (see
+     * {@link VillagerParkedInventories}), and {@code details=partial} when Core left out more.
+     *
+     * @return a heading, then one line for each entry
+     */
     public List<String> inventoryStatus() {
         var lines = new ArrayList<String>();
-        lines.add("Villagers parked inventories: state=" + this.parkState.name().toLowerCase(Locale.ROOT)
+        lines.add("Villagers parked inventories: state=" + this.store.state().name().toLowerCase(Locale.ROOT)
             + " saved=" + this.kept.identities().size());
         for (UUID identity : this.kept.identities().stream().sorted().toList()) {
             var entry = this.kept.entry(identity).orElseThrow();
             lines.add(identity + " " + entry.name() + " attempts=" + entry.attempts()
                 + " status=" + (entry.applying() ? "review"
                     : entry.attempts() >= VillagerParkedInventories.MAX_ATTEMPTS ? "held" : "pending")
-                + " details=" + (entry.detailLost() ? "partial" : "exact") + " " + entry.summary());
+                + " details=" + (entry.detailLost() ? "partial" : "recorded") + " " + entry.summary());
         }
         return List.copyOf(lines);
     }
@@ -534,9 +483,10 @@ public final class VillagerResidentParking {
     }
 
     /**
-     * While active, gives back inventories still kept: to a resident whose body has appeared after
-     * its ensure failed or Core refused once, and retires ordinary entries whose character left
-     * the roster. Exhausted entries stay durable for reconciliation.
+     * While active, gives back inventories still kept: to a resident whose body is bound again after its return failed or
+     * Core refused its goods once. A resident without a body keeps its entry. An entry is dropped when its character left
+     * the roster; a dead one's waits until then, so that its replacement, whose body lives under the same owner key first,
+     * does not get it. Exhausted entries stay durable for reconciliation.
      */
     private int giveBackLeftovers() {
         int calls = 0;
@@ -551,10 +501,12 @@ public final class VillagerResidentParking {
                 this.saveKept();
                 continue;
             }
-            calls++;
-            final ApiResult<ai.epic.core.api.actor.ActorSnapshot> body = this.actors.byOwnerKey(resident.orElseThrow().owner().ownerKey());
-            if (body.succeeded()) {
-                this.giveBack(resident.orElseThrow(), body.value().orElseThrow().actorId());
+            if (this.returns.died(resident.orElseThrow())) continue;
+            final Optional<ActorSnapshot> body = this.actors.byOwnerKey(resident.orElseThrow().owner().ownerKey()).value()
+                .filter(ActorSnapshot::bindingAvailable);
+            if (body.isPresent()) {
+                calls++;
+                this.giveBack(resident.orElseThrow(), body.orElseThrow().actorId());
             }
         }
         return calls;
@@ -566,14 +518,6 @@ public final class VillagerResidentParking {
         } catch (IOException failure) {
             this.logger.severe("EpicAI Villagers could not record the kept inventories: " + failure.getMessage());
         }
-    }
-
-    private void cancelRestores() {
-        for (Attempt attempt : this.restoring.values()) {
-            this.mannequins.cancelSpawn(VillagerOwnership.PLUGIN_KEY, attempt.requestId());
-        }
-        this.restoring.clear();
-        this.restoreSubmitted = false;
     }
 
     private ParkResult removeAll() {
@@ -592,36 +536,6 @@ public final class VillagerResidentParking {
         return new ParkResult(removed, failed, listing.complete());
     }
 
-    private void save(final State next) throws IOException {
-        final YamlConfiguration yaml = new YamlConfiguration();
-        yaml.set("schema-version", SCHEMA_VERSION);
-        yaml.set("state", next.name().toLowerCase(Locale.ROOT));
-        final Path parent = this.path.toAbsolutePath().getParent();
-        Files.createDirectories(parent);
-        final Path temporary = Files.createTempFile(parent, ".parking.", ".tmp");
-        try {
-            Files.writeString(temporary, yaml.saveToString(), StandardCharsets.UTF_8);
-            try {
-                Files.move(temporary, this.path, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-            } catch (AtomicMoveNotSupportedException ignored) {
-                Files.move(temporary, this.path, StandardCopyOption.REPLACE_EXISTING);
-            }
-        } finally {
-            Files.deleteIfExists(temporary);
-        }
-        this.parkState = next;
-    }
-
-    /**
-     * One restore Core is running.
-     *
-     * @param requestId Core's spawn request
-     * @param place where the body is made, empty for its bed
-     * @param exact whether it asked for that very spot, so a refusal there is asked again near it
-     */
-    private record Attempt(ActorSpawnRequestId requestId, Optional<WorldPosition> place, boolean exact) {
-    }
-
     /**
      * What one removal pass did.
      *
@@ -632,8 +546,8 @@ public final class VillagerResidentParking {
     public record ParkResult(int removed, int failed, boolean listingComplete) {
     }
 
-    /** @return residents whose restore Core is still running */
+    /** @return residents Core is making a body for now, at an unpark or on a later try */
     public int restoringCount() {
-        return this.restoring.size();
+        return this.returns.inFlight();
     }
 }

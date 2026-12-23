@@ -1,4 +1,5 @@
 /* Build the Paper runtime and compile-only Villagers API against Core's public API.
+ * The runtime jar is also a program: its main class connects an AI assistant to the running plugin (README.md).
  * Verify consumer dependencies, artifact separation and the innkeeper example.
  */
 import java.util.zip.ZipFile
@@ -62,6 +63,10 @@ tasks.processResources {
     filesMatching("plugin.yml") {
         expand(expansionProperties)
     }
+}
+
+tasks.jar {
+    manifest.attributes("Main-Class" to "ai.epic.villagers.tools.ToolMcp")
 }
 
 tasks.test {
@@ -132,7 +137,7 @@ val verifyVillagersApiJar = tasks.register("verifyVillagersApiJar") {
 val checkSourceSizes = tasks.register("checkSourceSizes") {
     group = "verification"
     // 800 lines is a review point, not a cap: a file past it is listed so the change assesses
-    // a clean split, and it may stay larger when no clean seam exists (see AGENTS.md).
+    // a clean split, and it may stay larger when no clean seam exists.
     description = "Lists handwritten source and test files over 800 physical lines for a split review."
 
     doLast {

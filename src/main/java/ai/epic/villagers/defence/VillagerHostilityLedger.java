@@ -123,7 +123,7 @@ public final class VillagerHostilityLedger {
         return this.standings.keySet().removeIf(key -> key.player().equals(player));
     }
 
-    /** @return every standing, for the store and the operator listing */
+    /** @return every standing, for the store and the operator listing; one that has run out stays until it is looked at */
     public Map<Key, Standing> standings() {
         return Map.copyOf(this.standings);
     }
@@ -148,11 +148,7 @@ public final class VillagerHostilityLedger {
         if (standing == null) {
             return null;
         }
-        final long end = standing.hostileUntil().orElse(standing.warnedAt() + WARNING_TICKS);
-        // A standing that would last longer than any standing can was made before the world's clock was set back (an
-        // operator's "time set"); it counts as over, or it would outlast its term by whatever the clock lost.
-        final long longest = standing.hostileUntil().isPresent() ? FORGIVENESS_TICKS : WARNING_TICKS;
-        if (gameTime >= end || end - gameTime > longest) {
+        if (standing.over(gameTime)) {
             this.standings.remove(key);
             return null;
         }
@@ -201,6 +197,20 @@ public final class VillagerHostilityLedger {
                 throw new IllegalArgumentException("damage must be zero or more");
             }
             Objects.requireNonNull(hostileUntil, "hostileUntil");
+        }
+
+        /**
+         * Reports whether this has run out, so that it counts no more. The ledger drops it at the next look.
+         *
+         * @param gameTime the village world's full time
+         * @return true once the player is forgiven
+         */
+        public boolean over(final long gameTime) {
+            final long end = this.hostileUntil.orElse(this.warnedAt + WARNING_TICKS);
+            // A standing that would last longer than any standing can was made before the world's clock was set back (an
+            // operator's "time set"); it counts as over, or it would outlast its term by whatever the clock lost.
+            final long longest = this.hostileUntil.isPresent() ? FORGIVENESS_TICKS : WARNING_TICKS;
+            return gameTime >= end || end - gameTime > longest;
         }
 
         private Standing hostile(final long gameTime) {

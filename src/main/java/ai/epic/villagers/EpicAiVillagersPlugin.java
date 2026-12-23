@@ -9,6 +9,7 @@ import ai.epic.villagers.command.VillagerOperatorCommand;
 import ai.epic.villagers.core.EpicAiCoreAccess;
 import ai.epic.villagers.core.VillagerCoreContract;
 import ai.epic.villagers.defence.VillagerHostilityStore;
+import ai.epic.villagers.defence.VillagerKnownPlayers;
 import ai.epic.villagers.defence.VillagerVillageDefence;
 import ai.epic.villagers.economy.VillagerEconomySettings;
 import ai.epic.villagers.population.VillagerLabelPreferences;
@@ -31,6 +32,8 @@ import ai.epic.villagers.service.DefaultVillagerRequestService;
 import ai.epic.villagers.service.DefaultVillagerResidentService;
 import ai.epic.villagers.service.VillagerResidentEventPublisher;
 import ai.epic.villagers.service.VillagerResidentProfiles;
+import ai.epic.villagers.tools.VillageToolOwners;
+import ai.epic.villagers.tools.VillageToolStartup;
 import java.io.IOException;
 import java.time.Instant;
 import java.util.Optional;
@@ -60,6 +63,9 @@ import org.bukkit.plugin.java.JavaPlugin;
  * {@code UNAVAILABLE} until the host's first complete pass. Any validation failure, including
  * a refused event subscription, disables the plugin; nothing here controls an actor
  * directly.</p>
+ *
+ * <p>Last of all, when {@code ai-tools.access} allows it, it opens the AI tools over the same
+ * owners the command uses ({@link VillageToolStartup}); disabling closes them first.</p>
  */
 public final class EpicAiVillagersPlugin extends JavaPlugin {
     private VillagerRuntimeHost runtimeHost;
@@ -69,6 +75,7 @@ public final class EpicAiVillagersPlugin extends JavaPlugin {
     private ai.epic.villagers.runtime.VillagerStringRecipe stringRecipe;
     private VillagerResidentEventPublisher events;
     private ai.epic.villagers.storage.VillagerDatabase database;
+    private Runnable closeAiTools = () -> { };
 
     @Override
     public void onEnable() {
@@ -227,7 +234,7 @@ public final class EpicAiVillagersPlugin extends JavaPlugin {
             final VillagerHostilityStore hostility = new VillagerHostilityStore(
                 this.getDataFolder().toPath().resolve(VillagerHostilityStore.FILE_NAME)
             );
-            defence = new VillagerVillageDefence(hostility.load(), hostility, this.getLogger());
+            defence = new VillagerVillageDefence(hostility.load(), hostility, VillagerKnownPlayers.paper(), this.getLogger());
         } catch (IOException failure) {
             this.getLogger().severe(
                 "EpicAI Villagers could not load durable population state: "
@@ -478,10 +485,14 @@ public final class EpicAiVillagersPlugin extends JavaPlugin {
                 + tradeValues.now().map(valuation -> " (" + valuation.snapshot().values().size() + " priced)").orElse(" (not readable now)")
                 + "."
         );
+        this.closeAiTools = VillageToolStartup.open(this, new VillageToolOwners(this.getPluginMeta().getVersion(), coreApi.apiVersion(),
+            this.database, roster, profiles, replacements, parking, forgotten, defence, lostBeds::bedless, villageNames::name, Bukkit::getWorld,
+            () -> Optional.ofNullable(this.runtimeHost).map(VillagerRuntimeHost::reads), activity, System::currentTimeMillis));
     }
 
     @Override
     public void onDisable() {
+        this.closeAiTools.run();
         if (this.tradeGesture != null) { this.tradeGesture.close(); this.tradeGesture = null; }
         if (this.foundProperty != null) {
             this.foundProperty.close();

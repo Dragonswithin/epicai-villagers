@@ -28,7 +28,8 @@ import org.bukkit.World;
  * the storage a farmer carries its harvest to. A work-kind read resolves only the requested
  * features. A remembered storage focus may be unreadable or have no current approach. Stock readers
  * keep its coordinates until its loaded block is gone or the original sighting expires. With the native
- * resolver, a stock read validates only the focus material. Custom resolvers retain their own full check. Movement
+ * resolver, a stock read validates only the focus material. Custom resolvers retain their own full check. A report
+ * lists the same stock locations through {@link #standingStorage}, which forgets nothing. Movement
  * receives only newly resolved stand points. Full selection still resolves all kinds; catalogued counts finish any deferred
  * validity checks before reporting. The routine roam summary can also count already retained
  * entries while {@link VillagerCatalogUpkeep} services the deferred checks. All world reads and catalog updates are server-thread only.</p>
@@ -387,17 +388,32 @@ public final class VillagerVillageFeatureCatalog {
         while (entries.hasNext()) {
             final Feature feature = entries.next();
             if (feature.kind() != VillagerVillageFeatureKind.STORAGE) continue;
-            if (!this.communal(feature)) { entries.remove(); continue; }
-            final World world = feature.target.getWorld();
-            if (world != null && world.isChunkLoaded(feature.x() >> 4, feature.z() >> 4)
-                && !VillagerFeatureStandpointResolver.validFocus(feature.kind(),
-                    world.getBlockAt(feature.x(), feature.y(), feature.z()).getType())) {
-                entries.remove();
-                continue;
-            }
+            if (!this.stands(feature)) { entries.remove(); continue; }
             storage.add(new StorageBlock(feature.worldId(), feature.x(), feature.y(), feature.z()));
         }
         return List.copyOf(storage);
+    }
+
+    /**
+     * Lists the stock locations {@link #storageBlocks} would, in the same order, and leaves the catalog as it is: one that
+     * is gone is passed over and not forgotten here. For reports, which must leave no trace.
+     */
+    List<StorageBlock> standingStorage(final String villageKey) {
+        final VillageFeatures village = this.featuresByVillage.get(villageKey);
+        return village == null ? List.of() : village.known.values().stream()
+            .filter(feature -> feature.kind() == VillagerVillageFeatureKind.STORAGE && this.stands(feature))
+            .map(feature -> new StorageBlock(feature.worldId(), feature.x(), feature.y(), feature.z())).toList();
+    }
+
+    /** Whether a storage focus is still shared and, where its chunk is loaded, still storage. An unloaded one counts as standing. */
+    private boolean stands(final Feature feature) {
+        if (!this.communal(feature)) return false;
+        final World world = feature.target.getWorld();
+        return world == null || !world.isChunkLoaded(feature.x() >> 4, feature.z() >> 4)
+            || VillagerFeatureStandpointResolver.validFocus(feature.kind(),
+                world.getBlockAt(feature.x(), feature.y(), feature.z()).getType())
+            || !(this.resolver instanceof VillagerFeatureStandpointResolver)
+                && this.resolver.resolve(feature.kind(), world, feature.x(), feature.y(), feature.z()) != null;
     }
 
     /**

@@ -9,8 +9,9 @@ import java.time.Instant;
 import java.util.*;
 
 /**
- * Writes an operator's bounded village and current-member records from a read-only SQLite snapshot.
- * {@link VillageJournalStorage} attaches the authoritative village publication file during an active
+ * Writes an operator's bounded village and current-member records from a read-only SQLite snapshot
+ * ({@code /epicaivillagers dump}). {@link VillagerVillageRecords} decides which rows are the village's, for this file and
+ * for the AI tools alike; {@link VillageJournalStorage} attaches the authoritative village publication file during an active
  * publisher session. The dump uses saved membership and does not access Paper entities.
  */
 public final class VillagerVillageDump {
@@ -21,7 +22,6 @@ public final class VillagerVillageDump {
         public Report {unscoped=List.copyOf(unscoped);}
     }
     private record Capture(byte[] bytes,int rows,List<String> unscoped) { }
-    private record Scope(String code,String predicate) { }
     private final VillagerDatabase database;
     private final Path output;
     /** @param database existing state owner @param output private operator artifact directory */
@@ -36,7 +36,7 @@ public final class VillagerVillageDump {
      * @throws IOException unknown village, over bounds, snapshot or atomic file failure
      */
     public Report capture(String village)throws IOException {
-        if(village==null||village.isBlank()||village.length()>256){throw new IOException("An exact bounded village key is required.");}
+        VillagerVillageRecords.requireKey(village);
         Capture capture=this.database.snapshot(connection->read(connection,village,VillageJournalStorage.snapshotSchema(this.database,connection)));
         Files.createDirectories(this.output);
         Path staged=Files.createTempFile(this.output,"village-",".partial");
@@ -55,22 +55,12 @@ public final class VillagerVillageDump {
         var unscoped=new ArrayList<String>();
         append(bytes,"{\"format\":1,\"village\":"+text(village)+",\"capturedAt\":"+text(Instant.now().toString())+
             ",\"membership\":\"current_recorded_beds_only\",\"unscoped_is_not_empty\":true}");
-        var tables=new ArrayList<String>();
-        try(var query=connection.prepareStatement("SELECT name FROM sqlite_schema WHERE type='table' AND name NOT LIKE 'sqlite_%' ORDER BY name");var data=query.executeQuery()) {
-            while(data.next()){tables.add(data.getString(1));}
-        }
-        for(String table:tables) {
-            if(!table.matches("[a-z][a-z0-9_]*")){throw new IOException("Unknown table identifier in village snapshot.");}
-            var columns=new ArrayList<String>();
-            try(var query=connection.prepareStatement("PRAGMA table_info(\""+table+"\")");var data=query.executeQuery()) {
-                while(data.next()){String name=data.getString("name");if(!name.matches("[a-z][a-z0-9_]*")){throw new IOException("Unknown column identifier.");}columns.add(name);}
-            }
-            Scope scope=scope(columns);
-            if(scope==null){unscoped.add(table);append(bytes,"{\"table\":"+text(table)+",\"scope\":\"not_village_addressable\"}");continue;}
+        for(VillagerVillageRecords.Table found:VillagerVillageRecords.tables(connection)) {
+            String table=found.name();List<String> columns=found.columns();
+            if(found.scope().isEmpty()){unscoped.add(table);append(bytes,"{\"table\":"+text(table)+",\"scope\":\"not_village_addressable\"}");continue;}
+            VillagerVillageRecords.Scope scope=found.scope().orElseThrow();
             String lengths=columns.stream().map(column->",length(\""+column+"\")").reduce("",String::concat);
-            String schema=table.equals("village_event_journal") ? publicationSchema : "main";
-            try(var query=connection.prepareStatement("SELECT *"+lengths+" FROM "+schema+".\""+table+"\" WHERE "+scope.predicate()+" ORDER BY rowid LIMIT "+(MAX_ROWS+1))) {
-                for(int parameter=1;parameter<=scope.predicate().chars().filter(c->c=='?').count();parameter++){query.setString(parameter,village);}
+            try(var query=VillagerVillageRecords.select(connection,found,village,publicationSchema,"*"+lengths," ORDER BY rowid LIMIT "+(MAX_ROWS+1))) {
                 int count=0;
                 try(var data=query.executeQuery()) {
                     while(data.next()) {
@@ -89,15 +79,6 @@ public final class VillagerVillageDump {
         }
         if(!known){throw new IOException("No directly scoped records for that exact saved village key.");}
         return new Capture(bytes.toByteArray(),rows,List.copyOf(unscoped));
-    }
-    private static Scope scope(List<String> columns) {
-        if(columns.contains("village_key")){return new Scope("village_key","village_key=?");}
-        if(columns.contains("home_village")&&columns.contains("host_village")){return new Scope("trip_endpoint","home_village=? OR host_village=?");}
-        if(columns.contains("plot_key")){return new Scope("recorded_plot_key","plot_key=? OR substr(plot_key,1,length(?)+1)=?||'|'");}
-        if(columns.contains("bed_slot_key")){return new Scope("current_member_bed","bed_slot_key IN (SELECT bed_slot_key FROM village_keys WHERE village_key=?)");}
-        if(columns.contains("identity_id")){return new Scope("current_member_identity","identity_id IN (SELECT identity_id FROM residents WHERE bed_slot_key IN (SELECT bed_slot_key FROM village_keys WHERE village_key=?))");}
-        // Opaque/world-only journals cannot safely be assigned to a village from current membership.
-        return null;
     }
     private static void append(ByteArrayOutputStream bytes,String line)throws IOException {
         byte[] next=(line+"\n").getBytes(StandardCharsets.UTF_8);

@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.Predicate;
 import java.util.logging.Logger;
@@ -71,6 +72,18 @@ final class VillagerWakeStagger {
     Set<ActorId> waiting(final long currentTick) {
         this.turns.values().removeIf(turn -> turn <= currentTick);
         return Set.copyOf(this.turns.keySet());
+    }
+
+    /**
+     * Reads one resident's turn, forgetting none that has come.
+     *
+     * @param actorId a resident
+     * @param currentTick server tick
+     * @return ticks until its turn, empty once it has come
+     */
+    OptionalLong turnIn(final ActorId actorId, final long currentTick) {
+        final Long turn = this.turns.get(actorId);
+        return turn == null || turn <= currentTick ? OptionalLong.empty() : OptionalLong.of(turn - currentTick);
     }
 
     /** Forgets every turn. */

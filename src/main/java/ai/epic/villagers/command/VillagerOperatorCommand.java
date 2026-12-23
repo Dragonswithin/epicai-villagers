@@ -11,8 +11,8 @@ import ai.epic.villagers.api.VillagerScheduleKind;
 import ai.epic.villagers.defence.VillagerVillageDefence;
 import ai.epic.villagers.population.VillagerBedBlocks;
 import ai.epic.villagers.population.VillagerLabelPreferences;
+import ai.epic.villagers.population.VillagerPopulationStatus;
 import ai.epic.villagers.population.VillagerReplacementCoordinator;
-import ai.epic.villagers.population.VillagerReplacementDebt;
 import ai.epic.villagers.population.VillagerResident;
 import ai.epic.villagers.population.VillagerResidentParking;
 import ai.epic.villagers.population.VillagerResidentRoster;
@@ -37,15 +37,17 @@ import org.bukkit.entity.Player;
 
 /**
  * Operator and player surface of {@code /epicaivillagers}: inspecting Villagers-owned residents,
- * recovering death replacements, and each player's choice to see residents' labels. The console-only
+ * recovering death replacements, and each player's choice to see residents' labels.
  *
- * <p>{@code status} lists pending replacement debts, {@code residents} lists the roster with
+ * <p>{@code status} lists pending replacement debts ({@link VillagerPopulationStatus}, worded by
+ * {@link VillagerStatusLines}), {@code residents} lists the roster with
  * each body's entity UUID, state, position, and label as Core reports them
  * ({@link VillagerResidentLines}),
  * {@code run} forces one replacement attempt, {@code recover} queues a replacement for a
  * death Villagers did not observe, such as one while it was not running, and {@code park} and
  * {@code unpark} take every resident out of Core and put the same characters back
- * ({@link VillagerResidentParking}), for a Core measurement that needs an empty registry, and
+ * ({@link VillagerResidentParking}), for a Core measurement that needs an empty registry, with
+ * {@code park status} for the goods still kept and the residents still missing, and
  * {@code melee <actor id prefix> on|off} limits one resident to swords for a live test (the stuck
  * chase: a guard must pursue a target it cannot shoot), or gives its weapons back, and
  * {@code kit <actor id prefix>} stocks one resident with a guard's raid kit for a live test, and
@@ -54,7 +56,8 @@ import org.bukkit.entity.Player;
  * live test without touching what the resident wears;
  * {@code hostility list|pardon <player>} shows and clears the players villages hold hostile
  * ({@link VillagerHostilityCommand}), and {@code wishes <name>} lists what a resident wants and
- * needs and does not carry ({@code VillagerResidentService.wishlist}) and what it carries, item by item, and {@code walls} each
+ * needs and does not carry ({@code VillagerResidentService.wishlist}) and what it carries, item by item
+ * ({@link VillagerWishLines}), and {@code walls} each
  * village's planned wall ({@code VillagerWallPlans}), and {@code plan} each village's recorded plan,
  * which pieces it keeps up and what it misses ({@code VillagerVillagePlans}), and
  * {@code meet <resident> <resident>} starts an encounter at once between two free residents of one
@@ -85,8 +88,8 @@ import org.bukkit.entity.Player;
  * are removed where there is none ({@code VillagerForgottenVillages}, {@code VillagerRelocations}); {@code forget list}
  * shows the forgotten villages and the residents still travelling, {@code forget restore <village key>} lifts the bar, and
  * {@code description <village key>} reads crafting roles and unavailable goods from the village API;
- * {@code activity-log [on|off]} shows or switches the residents' activity lines in the console
- * ({@code VillagerActivityLogger}) until the next start; these need
+ * {@code activity-log [on|off]} shows or switches the residents' activity lines in the console, also for
+ * the next starts ({@code VillagerActivityLogger}); these need
  * {@value #PERMISSION}. {@code labels on|off} records whether the calling player sees
  * residents' overhead labels (needs {@value #LABEL_PERMISSION}, granted to everyone by default)
  * and works only when the operator turned per-player labels on; the preference is stored in
@@ -447,6 +450,7 @@ public final class VillagerOperatorCommand implements CommandExecutor, TabComple
             if (arguments.length == 1) return this.park(sender);
             if (arguments.length == 2 && "status".equalsIgnoreCase(arguments[1])) {
                 this.parking.inventoryStatus().forEach(sender::sendMessage);
+                VillagerStatusLines.missing(this.parking.missing()).forEach(sender::sendMessage);
             } else {
                 sender.sendMessage("Usage: /" + label + " park [status]");
             }
@@ -558,7 +562,8 @@ public final class VillagerOperatorCommand implements CommandExecutor, TabComple
             sender.sendMessage("Could not record the restore: " + failure.getMessage());
             return true;
         }
-        sender.sendMessage("Villagers residents are being restored: " + this.roster.size() + " in the roster.");
+        sender.sendMessage("Villagers residents are being restored: " + this.roster.size() + " in the roster. If one cannot come back yet, "
+            + "park status names it.");
         return true;
     }
 
@@ -593,24 +598,7 @@ public final class VillagerOperatorCommand implements CommandExecutor, TabComple
     }
 
     private boolean status(final CommandSender sender) {
-        final List<VillagerReplacementDebt> debts = this.replacements.pendingDebts();
-        sender.sendMessage(
-            "Village residents: " + this.roster.size() + "; pending replacements: " + debts.size()
-                + "; parking: " + this.parking.state().name().toLowerCase(Locale.ROOT)
-                + (this.parking.restoringCount() > 0 ? " (" + this.parking.restoringCount() + " restoring)" : "")
-        );
-        for (VillagerReplacementDebt debt : debts) {
-            sender.sendMessage(
-                "- bed=" + debt.bedSlotKey()
-                    + " role=" + debt.owner().professionId()
-                    + " gender=" + debt.owner().genderId()
-                    + " deceased=" + debt.deceasedName()
-                    + " replacement=" + debt.replacementName()
-                    + " started=" + debt.provisioningStarted()
-                    + this.replacements.lastAdmissionRefusal(debt.bedSlotKey())
-                        .map(refusal -> " last_admission_refusal=" + refusal).orElse("")
-            );
-        }
+        VillagerStatusLines.of(VillagerPopulationStatus.read(this.roster, this.replacements, this.parking)).forEach(sender::sendMessage);
         return true;
     }
 
@@ -628,36 +616,14 @@ public final class VillagerOperatorCommand implements CommandExecutor, TabComple
             sender.sendMessage("Usage: /" + label + " wishes <resident name>");
             return true;
         }
-        final List<VillagerResident> named = this.roster.all().stream()
-            .filter(resident -> resident.identityName().equalsIgnoreCase(arguments[1]))
-            .toList();
+        final List<VillagerResident> named = this.roster.named(arguments[1]);
         if (named.isEmpty()) {
             sender.sendMessage("No resident is named " + arguments[1] + ".");
             return true;
         }
         for (VillagerResident resident : named) {
-            final ApiResult<List<VillagerWish>> result = this.wishlists.apply(resident.actorId());
-            if (!result.succeeded()) {
-                sender.sendMessage(resident.identityName() + ": wishlist unavailable (" + result.code() + ").");
-                continue;
-            }
-            final List<VillagerWish> wishes = result.value().orElse(List.of());
-            sender.sendMessage(resident.identityName() + " (" + resident.owner().professionId() + "): " + wishes.size() + " wishes");
-            // What it carries, item by item (Minds' scout, 2026-11-14: no read said what a village's dirt was, pockets and all).
-            sender.sendMessage("- carries: " + this.inventory.snapshot(resident.actorId()).value()
-                .map(snapshot -> new java.util.TreeMap<>(snapshot.aggregateCounts().entrySet().stream().collect(
-                    java.util.stream.Collectors.toMap(entry -> entry.getKey().value(), Map.Entry::getValue))).toString())
-                .orElse("not known (no body to read)"));
-            for (VillagerWish wish : wishes) {
-                sender.sendMessage("- " + wish.kind().name().toLowerCase(Locale.ROOT) + " "
-                    + wish.purpose().name().toLowerCase(Locale.ROOT) + " "
-                    // A food wish is filled by any food; naming its first item read as "eats only bread" (Minds, 2026-11-12).
-                    // A tool wish likewise: "stone_axe" read as if a wooden axe would not do.
-                    + (wish.purpose() == ai.epic.villagers.api.VillagerWishPurpose.FOOD ? "any food"
-                        : wish.accepted().size() > 1 && !ai.epic.villagers.role.VillagerNeedsPolicy.kindName(wish).contains(":") ? "any " + ai.epic.villagers.role.VillagerNeedsPolicy.kindName(wish)
-                        : wish.preferred().value())
-                    + " " + wish.held() + "/" + wish.wanted() + ": " + wish.reason());
-            }
+            VillagerWishLines.of(resident, this.wishlists.apply(resident.actorId()), this.inventory.snapshot(resident.actorId()).value()
+                .map(ai.epic.core.api.inventory.InventorySnapshot::aggregateCounts)).forEach(sender::sendMessage);
         }
         return true;
     }

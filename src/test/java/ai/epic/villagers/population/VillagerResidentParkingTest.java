@@ -171,7 +171,7 @@ final class VillagerResidentParkingTest {
         final var report = reopened.inventoryStatus();
         assertEquals(2, report.size());
         assertTrue(report.getLast().startsWith(baker.identityId().toString()));
-        assertTrue(report.getLast().contains("attempts=2 status=held details=exact"));
+        assertTrue(report.getLast().contains("attempts=2 status=held details=recorded"));
         assertTrue(report.getLast().contains("minecraft:iron_axe x1"));
         assertTrue(this.core.mannequins.loadouts.isEmpty(), "an uncertain inventory is not automatically replayed");
     }

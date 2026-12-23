@@ -41,6 +41,8 @@ final class VillagerResidentRosterTest {
         assertEquals(2, reloaded.size());
         assertEquals(farmer, reloaded.byBedSlot(farmer.bedSlotKey()).orElseThrow());
         assertEquals(Set.of("Opal", "Rhys"), reloaded.identityNames());
+        assertEquals(List.of(farmer), reloaded.named("oPaL"), "found by name in any case, as an operator types it");
+        assertTrue(reloaded.named("Opa").isEmpty(), "a part of a name is not one");
         assertTrue(reloaded.byOwner(
             new VillageBedOwnerKey(WORLD_ID, 4, 64, 0, "farmer", "male")
         ).isEmpty());

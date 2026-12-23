@@ -20,10 +20,13 @@ import org.bukkit.World;
 /**
  * Builds bounded active-village targets and the bed reservations Villagers already holds.
  *
- * <p>A bed is reserved by any Villagers owner key Core lists, any pending death debt, and any
- * pending capacity provision. Core keeps no bed claims of its own, so the owner key is the
- * complete reservation. Targets are connected owner clusters plus observed generated-village
- * centers that no cluster already covers, filtered to centers with a nearby player.</p>
+ * <p>A bed is reserved by any Villagers owner key Core lists, any pending death debt, any resident
+ * on the roster, and any pending capacity provision. Core keeps no bed claims of its own, so these
+ * owner keys are the complete reservation. The roster counts by itself because a resident can be
+ * without an actor for a while: an unpark could not bring it back yet ({@link VillagerParkedReturns}),
+ * or Core lost it, as it once did a trader on the road. Targets are connected owner clusters plus
+ * observed generated-village centers that no cluster already covers, filtered to centers with a
+ * nearby player.</p>
  */
 final class VillagerPopulationSurvey {
     private static final double TARGET_MERGE_RADIUS_BLOCKS = 96.0D;
@@ -46,14 +49,16 @@ final class VillagerPopulationSurvey {
     }
 
     /**
-     * Collects every owner key reserving a bed: live actors, death debts, pending provisions.
+     * Collects every owner key reserving a bed: live actors, death debts, residents, pending provisions.
      *
      * @param actors Villagers-owned actor summaries from a complete listing
+     * @param residents every resident on the roster, whether or not Core lists its actor
      * @param pending pending capacity provisions
      * @return distinct owners, first reservation per bed slot wins
      */
     List<VillageBedOwnerKey> villageOwners(
         final Collection<ActorSummary> actors,
+        final Collection<VillagerResident> residents,
         final Collection<VillagerPopulationProvision> pending
     ) {
         final Map<String, VillageBedOwnerKey> owners = new LinkedHashMap<>();
@@ -64,6 +69,9 @@ final class VillagerPopulationSurvey {
         }
         for (VillagerReplacementDebt debt : this.replacements.pendingDebts()) {
             owners.putIfAbsent(debt.bedSlotKey(), debt.owner());
+        }
+        for (VillagerResident resident : residents) {
+            owners.putIfAbsent(resident.bedSlotKey(), resident.owner());
         }
         for (VillagerPopulationProvision intent : pending) {
             owners.putIfAbsent(intent.bedSlotKey(), intent.owner());

@@ -30,7 +30,8 @@ import org.bukkit.World;
  * {@link VillagerResidentRoster#move}; a roster write that fails is undone in Core. Core refuses a key already in
  * use, so a bed a spawn is under way for is never taken twice.</p>
  *
- * <p>Only loaded beds are read and nothing is loaded: an unloaded bed is neither lost nor free. The host runs this
+ * <p>A resident Core has no actor for now, such as one an unpark could not bring back yet, keeps its slot and is looked at
+ * again once it is back. Only loaded beds are read and nothing is loaded: an unloaded bed is neither lost nor free. The host runs this
  * before population fill, and {@link #keptForTheBedless} takes every bed within {@link #REACH_BLOCKS} of a bedless
  * resident's lost slot out of population fill's scan, so a new character is never made for a bed a guest could
  * have (live 2026-11-22 on the test server: a spare bed set beside two guests went to a new character in the same pass).
@@ -140,6 +141,10 @@ public final class VillagerLostBeds {
 
     private Optional<VillagerResident> rehome(final VillagerResident resident) {
         final VillageBedOwnerKey old = resident.owner();
+        if (!this.actors.byOwnerKey(old.ownerKey()).succeeded()) {
+            // There is nobody to rekey, and the refusal would be in the log at every pass until it is back.
+            return Optional.empty();
+        }
         final World world = this.worlds.apply(old.worldUuid());
         final Location lost = new Location(world, old.bedX(), old.bedY(), old.bedZ());
         final Set<String> held = this.reserved.get();

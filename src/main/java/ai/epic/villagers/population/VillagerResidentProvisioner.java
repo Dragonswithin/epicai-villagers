@@ -30,8 +30,8 @@ import org.bukkit.World;
  * <p>Villagers asks Core to ensure one mannequin under the resident's bed-slot owner key through
  * {@link MannequinService#submitEnsure} (fair cold-spawn admission, at most 20 per tick across
  * all plugins) and then polls {@link MannequinService#spawnStatus} on later passes. The request
- * anchors the spawn at the bed head ({@link #begin}), or at a checked guest surface stance or where a parked resident stood
- * ({@link #beginAt}), carries the character presentation and an empty loadout
+ * anchors the spawn at the bed head ({@link #begin}) or where {@link #beginAt} is told, for a guest on a checked surface
+ * stance and for a parked resident where it stood or at its bed, carries the character presentation and an empty loadout
  * (residents, guards included, start with nothing), selects {@code CORE_TICKETS} body residency so the resident keeps
  * ticking in its village, spawns it with the role's conduct ({@link VillagerConductPolicy}: a
  * guard answers threats by fighting), and derives the actor id from the owner key; the
@@ -79,13 +79,21 @@ public final class VillagerResidentProvisioner {
         final UUID identityId,
         final World world
     ) {
-        return this.submit(this.request(owner, identityName, identityId,
-            VillagerWorldPositions.blockCenter(world, owner.bedX(), owner.bedY() + 1, owner.bedZ()), MannequinSpawnPlacement.SAFE_NEAR_ANCHOR));
+        return this.beginAt(owner, identityName, identityId, atBed(owner, world), MannequinSpawnPlacement.SAFE_NEAR_ANCHOR, Optional.empty());
     }
 
     /**
-     * Submits the ensure request for one resident at a place other than its bed: where it stood when it
-     * was parked ({@code VillagerResidentParking}), or a checked surface stance above a buried synthetic guest slot.
+     * @param owner bed-slot owner key
+     * @param world loaded world holding the bed
+     * @return where a body made at that bed is anchored, over the bed head
+     */
+    static WorldPosition atBed(final VillageBedOwnerKey owner, final World world) {
+        return VillagerWorldPositions.blockCenter(world, owner.bedX(), owner.bedY() + 1, owner.bedZ());
+    }
+
+    /**
+     * Submits the ensure request for one resident at a given place: where it stood when it was parked or its bed, with the
+     * body it was parked with ({@link VillagerParkedReturns}), or a checked surface stance above a buried synthetic guest slot.
      *
      * @param owner bed-slot owner key
      * @param identityName primary display name

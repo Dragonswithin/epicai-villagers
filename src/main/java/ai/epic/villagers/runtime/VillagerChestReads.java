@@ -28,7 +28,8 @@ import org.bukkit.World;
  * a watch reads the wait for what it is. {@link #contents}, {@link #count} and {@link #level} read what a village's chests
  * hold, and where the first stands, for the owners that need it (moved from the runtime host; they read loaded chests
  * only and count an unloaded one as holding nothing, so an owner asks {@link #whole} first where that matters). Reads
- * only; nothing here loads a chunk. A read-only order choice may supply the same ordered storage blocks to both
+ * only; nothing here loads a chunk, though these reads let the catalog forget a chest they find gone. {@link #stock} is
+ * the report's read, which does not. A read-only order choice may supply the same ordered storage blocks to both
  * checks. Each still performs its own native loaded checks before using a site. Server-thread only.</p>
  */
 final class VillagerChestReads {
@@ -65,6 +66,42 @@ final class VillagerChestReads {
     int[] counts(final String villageKey) {
         final var chests = this.catalog.storageBlocks(villageKey);
         return new int[] {unread(chests), chests.size()};
+    }
+
+    /**
+     * What a village's storage chests are and hold, for a report.
+     *
+     * @param chests how many it has
+     * @param unread how many of them are not loaded, which {@code contents} leaves out
+     * @param contents what the loaded ones hold, by item
+     */
+    record Stock(int chests, int unread, Map<ai.epic.core.api.inventory.ItemKey, Integer> contents) {
+        /** Copies the contents. */
+        Stock {
+            contents = Map.copyOf(contents);
+        }
+    }
+
+    /**
+     * Reads a village's stock and leaves no trace: unlike the other reads it goes by
+     * {@link VillagerVillageFeatureCatalog#standingStorage}, so a chest that is gone is passed over and stays catalogued
+     * until the villages' own reads find it gone.
+     *
+     * @param villageKey village cluster key
+     * @return its chests, how many are not loaded, and what the loaded ones hold
+     */
+    Stock stock(final String villageKey) {
+        final var chests = this.catalog.standingStorage(villageKey);
+        return new Stock(chests.size(), this.unread(chests), this.contents(chests));
+    }
+
+    /**
+     * @param villageKey village cluster key
+     * @return the counts {@link #counts} would give, read without a trace as {@link #stock} is
+     */
+    int[] standing(final String villageKey) {
+        final var chests = this.catalog.standingStorage(villageKey);
+        return new int[] {this.unread(chests), chests.size()};
     }
 
     private int unread(final List<VillagerVillageFeatureCatalog.StorageBlock> chests) {

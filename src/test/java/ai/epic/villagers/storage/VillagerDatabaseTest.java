@@ -18,7 +18,7 @@ import org.junit.jupiter.api.io.TempDir;
 /**
  * Unit tests for {@link VillagerDatabase}: a failed write rolls back whole, a nested write joins its
  * outer transaction, a reopen keeps rows and the schema, a file of a newer schema is refused and left
- * as it was, and a closed database fails as an {@link IOException}.
+ * as it was, the schema version is read from the file, and a closed database fails as an {@link IOException}.
  */
 final class VillagerDatabaseTest {
     @TempDir
@@ -120,6 +120,17 @@ final class VillagerDatabaseTest {
                 assertEquals("yes", row.getString(1));
             }
         }
+    }
+
+    @Test
+    void theSchemaVersionIsReadWhileTheDatabaseAnswers() throws IOException {
+        final VillagerDatabase database = VillagerDatabase.open(this.file());
+        final int version = database.schemaVersion();
+        assertTrue(version > 0, "every open database carries one");
+        setUserVersion(database, version + 1);
+        assertEquals(version + 1, database.schemaVersion(), "the file's own, read each time");
+        database.close();
+        assertThrows(IOException.class, database::schemaVersion);
     }
 
     @Test

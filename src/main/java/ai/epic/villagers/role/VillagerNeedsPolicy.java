@@ -258,6 +258,22 @@ public final class VillagerNeedsPolicy {
     }
 
     /**
+     * Names what fills a wish, for an operator's line and the AI tools: any food for a food wish, any tool of a kind for
+     * one such as a hoe, else the preferred item. A food wish is filled by any food; naming its first item read as "eats
+     * only bread", and "stone_axe" as if a wooden axe would not do.
+     *
+     * @param wish a wish
+     * @return {@code any food}, {@code any} and the kind's word, or the preferred item's key
+     */
+    public static String filledBy(final VillagerWish wish) {
+        if (wish.purpose() == VillagerWishPurpose.FOOD) {
+            return "any food";
+        }
+        final String kind = kindName(wish);
+        return wish.accepted().size() > 1 && !kind.contains(":") ? "any " + kind : wish.preferred().value();
+    }
+
+    /**
      * How many of an item that is not food a hungry resident may give to get food: all it carries but what its food work
      * needs (Minds, as director, 2026-11-15, under the maintainer's "A starving villager should value food over emeralds or other items
      * in a trade or deal"; villagers-review's floor): a farmer's or baker's hoe, seed and wheat, a fisher's rod, a guard's

@@ -19,6 +19,7 @@ import ai.epic.villagers.VillagerCoreApiFixture;
 import ai.epic.villagers.VillagerWorldFixture;
 import ai.epic.villagers.api.VillagerDailyPhase;
 import ai.epic.villagers.api.VillagerScheduleKind;
+import ai.epic.villagers.population.VillagerForgetOutcome;
 import ai.epic.villagers.population.VillagerParkedInventories;
 import ai.epic.villagers.population.VillagerResident;
 import ai.epic.villagers.population.VillagerResidentParking;
@@ -49,8 +50,9 @@ import org.junit.jupiter.api.io.TempDir;
 /**
  * Tests {@link VillagerRelocations}: a forgotten village's resident becomes a guest of the nearest other village as the
  * same character in the same Core actor with nobody removed, is held and walked there on a simulated road that is asked
- * again only after a rest when it fails, arrives and is freed, keeps its journey across a reload, and is not sent when
- * there is no other village, when it is a trader on a trip or when Core refuses the rekey; a park, a refused road, a
+ * again only after a rest when it fails, arrives and is freed, keeps its journey across a reload, and is not sent, which
+ * the forecast says with its reason, before the villages are read, when there is no other village, when it is a trader on a
+ * trip or when Core has no actor for it, nor when Core refuses the rekey; a park, a refused road, a
  * shut-in body and a restart in the middle of the road each keep the journey; a traveller that left the roster ends it. Parking a simulated traveller restores its reported road position and capsule inventory.
  */
 @ExtendWith(VillagerTestDatabase.class)
@@ -103,7 +105,7 @@ final class VillagerRelocationsTest {
         relocations.tick(1L, VillagerResidentViews.capture(1L, this.view(ada, 0.5D, "village-a", 0.0D), this.view(host, 700.5D, "village-b", 700.0D),
             this.view(far, 3000.5D, "village-c", 3000.0D)));
         this.forgottenSlots.add(ada.bedSlotKey());
-        assertEquals(Optional.of("village-b"), relocations.destination(ada, "village-a"), "the nearest village that is not forgotten");
+        assertEquals(VillagerForgetOutcome.Fate.goes(ada, "village-b"), relocations.fate(ada, "village-a"), "the nearest village that is not forgotten");
 
         assertTrue(relocations.depart(ada, "village-a"));
 
@@ -165,19 +167,26 @@ final class VillagerRelocationsTest {
         final VillagerRelocations relocations = this.relocations(database);
         final VillagerResident ada = this.resident(0, "Ada");
         final VillagerResident bea = this.resident(4, "Bea");
+        assertEquals("the villages have not been read yet since the server started", relocations.fate(ada, "village-a").reason());
         relocations.tick(1L, VillagerResidentViews.capture(1L, this.view(ada, 0.5D, "village-a", 2.0D), this.view(bea, 4.5D, "village-a", 2.0D)));
         this.forgottenSlots.add(ada.bedSlotKey());
         this.forgottenSlots.add(bea.bedSlotKey());
-        assertTrue(relocations.destination(ada, "village-a").isEmpty(), "its own forgotten village is no destination");
+        final String nowhere = "no other village of that world has a resident with a living body now";
+        assertEquals(VillagerForgetOutcome.Fate.removed(ada, nowhere), relocations.fate(ada, "village-a"), "its own forgotten village is no destination");
         final VillagerResident bodiless = this.resident(8, "Cy");
-        assertTrue(relocations.destination(bodiless, "village-a").isEmpty(), "nor for a resident the capture holds no body of");
+        assertEquals(nowhere, relocations.fate(bodiless, "village-a").reason(), "nor for a resident the capture holds no body of");
         assertFalse(relocations.depart(ada, "village-a"));
 
         final VillagerResident host = this.resident(700, "Hal");
         relocations.tick(2L, VillagerResidentViews.capture(2L, this.view(ada, 0.5D, "village-a", 2.0D), this.view(host, 700.5D, "village-b", 700.0D)));
         this.onTrips.add(ada.actorId());
+        assertEquals("away on a trader's trip", relocations.fate(ada, "village-a").reason());
         assertFalse(relocations.depart(ada, "village-a"), "a trader on a trip is not sent");
         this.onTrips.clear();
+        assertEquals(Optional.of("village-b"), relocations.fate(bodiless, "village-a").goesTo(), "an actor whose body is not loaded can be sent");
+        this.core.actors.remove(VillagerOwnership.PLUGIN_KEY, bodiless.actorId());
+        assertEquals("EpicAI-Core has no actor for it: parked, or its body is lost", relocations.fate(bodiless, "village-a").reason());
+        assertFalse(relocations.depart(bodiless, "village-a"), "what cannot be sent is never said to go");
         this.core.actors.rekeyFails = true;
         assertFalse(relocations.depart(ada, "village-a"));
         assertTrue(this.roster.byOwner(ada.owner()).isPresent(), "refused by Core, it stays where the sweep will find it");

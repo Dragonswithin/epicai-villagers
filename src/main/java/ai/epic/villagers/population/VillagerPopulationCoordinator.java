@@ -30,10 +30,13 @@ import org.bukkit.plugin.java.JavaPlugin;
  *
  * <p>Each pass reads Core's complete Villagers actor listing, derives the villages with a
  * nearby player, and fills at most one missing bed, never one that is a player's respawn point
- * ({@link VillagerPlayerBedClaims}), nor one of a village an operator had forgotten ({@link VillagerForgottenVillages}), nor one a resident without a bed may take ({@link VillagerLostBeds}), nor one whose resident is away on a trader's trip ({@link #keepingBedsOf}): the intent is persisted to
+ * ({@link VillagerPlayerBedClaims}), nor one of a village an operator had forgotten ({@link VillagerForgottenVillages}), nor one a
+ * resident without a bed may take ({@link VillagerLostBeds}), nor one whose resident is on the roster, whatever Core lists of it
+ * ({@link VillagerPopulationSurvey}): the intent is persisted to
  * {@code population-provisions.yml}, submitted through {@link VillagerResidentProvisioner}, and
  * polled on later passes until Core reports the actor live; the resident is then recorded in
- * the {@link VillagerResidentRoster} and the intent removed. An incomplete listing skips the
+ * the {@link VillagerResidentRoster} and the intent removed. An intent whose bed has another resident by
+ * then is dropped. An incomplete listing skips the
  * pass rather than treating an unknown registry as an empty village. Server-thread only.</p>
  */
 public final class VillagerPopulationCoordinator {
@@ -68,8 +71,6 @@ public final class VillagerPopulationCoordinator {
     private final Logger logger;
     private final Map<String, VillagerPopulationProvision> pending;
     private final Map<String, String> lastFailureByBed = new LinkedHashMap<>();
-    /** The bed slots of residents away on a trip, which are taken though Core may list no actor for them. */
-    private java.util.function.Supplier<Set<String>> awayBeds = Set::of;
     private InFlight inFlight;
     private String lastTargetKey = "";
 
@@ -199,15 +200,6 @@ public final class VillagerPopulationCoordinator {
      * @param admitProvision whether a new Core request may be submitted this pass
      * @return the pass summary
      */
-    /**
-     * Keeps the beds of residents who are away: a bed named here is never filled, whatever Core's actor listing says.
-     *
-     * @param awayBeds the bed slot keys of residents with a trader's trip standing
-     */
-    public void keepingBedsOf(final java.util.function.Supplier<Set<String>> awayBeds) {
-        this.awayBeds = java.util.Objects.requireNonNull(awayBeds, "awayBeds");
-    }
-
     public PopulationSummary tick(final boolean admitProvision) {
         final VillagerActorListing listing = VillagerActorListing.read(this.actors);
         if (!listing.complete()) {
@@ -219,6 +211,7 @@ public final class VillagerPopulationCoordinator {
         }
         final List<VillageBedOwnerKey> owners = this.survey.villageOwners(
             listing.actors(),
+            this.roster.all(),
             this.pending.values()
         );
         if (this.inFlight != null) {
@@ -238,9 +231,6 @@ public final class VillagerPopulationCoordinator {
         final VillagerPopulationSurvey.VillageTarget target = this.nextTarget(targets);
         final List<Location> eligibleBeds = this.beds.find(target.world(), target.center());
         final Set<String> reservedBeds = VillagerPopulationSurvey.reservedBedSlots(owners);
-        // A resident away on a trader's trip keeps its bed whatever Core's listing says of its actor (live 2026-11-13:
-        // Core rejected a trader's record at a start; its bed would have been filled with a second resident).
-        reservedBeds.addAll(this.awayBeds.get());
         final List<Location> missingBeds = eligibleBeds.stream()
             .filter(bed -> !reservedBeds.contains(VillagerPhysicalBedScanner.bedSlotKey(bed)))
             .toList();
@@ -285,6 +275,9 @@ public final class VillagerPopulationCoordinator {
             return PopulationSummary.idle(0, this.pending.size());
         }
         for (VillagerPopulationProvision intent : List.copyOf(this.pending.values())) {
+            if (this.takenByAnother(intent)) {
+                continue;
+            }
             final World world = this.worldResolver.apply(intent.owner().worldUuid());
             final String unavailable = unavailableReason(intent, world);
             if (unavailable != null) {
@@ -299,6 +292,24 @@ public final class VillagerPopulationCoordinator {
             return this.begin(intent, world, 0, 0, 0, 0);
         }
         return null;
+    }
+
+    /**
+     * Drops an intent whose bed belongs to another resident. Its ensure could make a second character for the bed or, with the
+     * same profession and gender and so the same owner key, take over that resident's body and row.
+     */
+    private boolean takenByAnother(final VillagerPopulationProvision intent) {
+        final java.util.Optional<VillagerResident> resident = this.roster.byBedSlot(intent.bedSlotKey())
+            .filter(recorded -> !recorded.identityId().equals(intent.identityId()));
+        if (resident.isEmpty()) {
+            return false;
+        }
+        if (this.persistRemoved(intent)) {
+            this.lastFailureByBed.remove(intent.bedSlotKey());
+            this.logger.info("Village population provision for bed " + intent.bedSlotKey() + " is dropped: the bed is "
+                + resident.orElseThrow().identityName() + "'s, so `" + intent.identityName() + "` is not made.");
+        }
+        return true;
     }
 
     private PopulationSummary begin(

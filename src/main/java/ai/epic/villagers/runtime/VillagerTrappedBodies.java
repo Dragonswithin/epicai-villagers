@@ -12,6 +12,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.logging.Logger;
@@ -226,6 +227,16 @@ final class VillagerTrappedBodies {
             }
         });
         return Set.copyOf(crawling);
+    }
+
+    /**
+     * @param actorId a resident
+     * @param currentTick server tick
+     * @return how many ticks longer it is held where it is trapped, at most; empty for one not held
+     */
+    OptionalLong heldFor(final ActorId actorId, final long currentTick) {
+        final Trap trap = this.traps.get(actorId);
+        return trap == null || currentTick >= trap.untilTick() ? OptionalLong.empty() : OptionalLong.of(trap.untilTick() - currentTick);
     }
 
     private Set<ActorId> held(final long currentTick, final boolean crawlingOnly) {

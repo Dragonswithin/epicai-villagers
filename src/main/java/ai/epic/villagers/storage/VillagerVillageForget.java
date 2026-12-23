@@ -93,6 +93,16 @@ public final class VillagerVillageForget {
         }
     }
 
+    /**
+     * One open thing a character owes a player.
+     *
+     * @param identity the character that owes it
+     * @param player the player's ID
+     * @param item the item key
+     * @param amount how many
+     */
+    public record Owed(String identity,String player,String item,int amount) { }
+
     private final VillagerDatabase database;
 
     /** @param database the committed state owner */
@@ -127,19 +137,22 @@ public final class VillagerVillageForget {
 
     /**
      * @param identities characters
-     * @return how many open rows record something they owe a player
+     * @return everything they owe a player, one entry for each open row, by character in the order given and then in a fixed order
      * @throws IOException when the read fails
      */
-    public int owedToPlayers(final List<String> identities) throws IOException {
+    public List<Owed> owedToPlayers(final List<String> identities) throws IOException {
         return this.database.read(connection->{
-            int owed=0;
+            final List<Owed> owed=new ArrayList<>();
             for(String identity:identities) {
-                try(var query=connection.prepareStatement("SELECT COUNT(*) FROM obligations WHERE identity_id=? AND player_id<>''")) {
+                try(var query=connection.prepareStatement(
+                    "SELECT player_id,item,amount FROM obligations WHERE identity_id=? AND player_id<>'' ORDER BY player_id,item,amount")) {
                     query.setString(1,identity);
-                    try(var row=query.executeQuery()) { owed+=row.next()?row.getInt(1):0; }
+                    try(var rows=query.executeQuery()) {
+                        while(rows.next()) { owed.add(new Owed(identity,rows.getString(1),rows.getString(2),rows.getInt(3))); }
+                    }
                 }
             }
-            return owed;
+            return List.copyOf(owed);
         });
     }
 

@@ -35,7 +35,8 @@ import org.bukkit.scheduler.BukkitTask;
  * <p>Item and block types come from {@link Registries}, which Paper finds through the
  * {@code META-INF/services/io.papermc.paper.registry.RegistryAccess} test resource. Every key
  * resolves to a stand-in type with a stack size of 64, so this double says nothing true about a
- * real item's limits, components or whether a material is an item at all.</p>
+ * real item's limits, components or whether a material is an item at all. A structure kind resolves
+ * to its key alone, so that an owner which names village structures can be made without a server.</p>
  *
  * <p>{@link #install()} sets the process-wide {@code Bukkit} server by reflection and
  * {@link #close()} removes it, so a test must close its instance. Tasks never run by themselves:
@@ -278,7 +279,7 @@ public final class FakePaper implements AutoCloseable {
         @Override public String toString() { return "DisplayStack[" + this.material + " " + this.name + "]"; }
     }
 
-    /** Paper's registry lookup for tests: any item or block key resolves to a stand-in type; other registries are empty. */
+    /** Paper's registry lookup for tests: any item, block or structure key resolves to a stand-in type; other registries are empty. */
     public static final class Registries implements io.papermc.paper.registry.RegistryAccess {
         private final Map<String, Object> entries = new HashMap<>();
 
@@ -292,19 +293,32 @@ public final class FakePaper implements AutoCloseable {
         @Override
         public <T extends org.bukkit.Keyed> org.bukkit.Registry<T> getRegistry(final io.papermc.paper.registry.RegistryKey<T> key) {
             return this.registry(key == io.papermc.paper.registry.RegistryKey.ITEM ? org.bukkit.inventory.ItemType.Typed.class
-                : key == io.papermc.paper.registry.RegistryKey.BLOCK ? org.bukkit.block.BlockType.Typed.class : null);
+                : key == io.papermc.paper.registry.RegistryKey.BLOCK ? org.bukkit.block.BlockType.Typed.class
+                : key == io.papermc.paper.registry.RegistryKey.STRUCTURE ? org.bukkit.generator.structure.Structure.class : null);
         }
 
         @SuppressWarnings("unchecked")
         private <T extends org.bukkit.Keyed> org.bukkit.Registry<T> registry(final Class<?> kind) {
             return proxy(org.bukkit.Registry.class, (method, arguments) -> switch (method.getName()) {
-                case "get", "getOrThrow" -> kind != null && arguments != null && arguments[0] instanceof NamespacedKey key
-                    ? this.entries.computeIfAbsent(kind.getName() + key, ignored -> entry(kind, key)) : null;
+                case "get", "getOrThrow" -> {
+                    final NamespacedKey key = arguments == null ? null : key(kind, arguments[0]);
+                    yield kind == null || key == null ? null : this.entries.computeIfAbsent(kind.getName() + key, ignored -> entry(kind, key));
+                }
                 default -> defaultValue(method);
             });
         }
 
+        /** Paper asks for its structure constants by a plain key; items and blocks asked for so stay unknown. */
+        private static NamespacedKey key(final Class<?> kind, final Object asked) {
+            return asked instanceof NamespacedKey named ? named
+                : kind == org.bukkit.generator.structure.Structure.class && asked instanceof net.kyori.adventure.key.Key plain
+                    ? new NamespacedKey(plain.namespace(), plain.value()) : null;
+        }
+
         private static Object entry(final Class<?> kind, final NamespacedKey key) {
+            if (kind == org.bukkit.generator.structure.Structure.class) {
+                return new NamedStructure(key);
+            }
             return Proxy.newProxyInstance(FakePaper.class.getClassLoader(), new Class<?>[]{kind}, (self, method, arguments) -> switch (method.getName()) {
                 case "getKey", "key" -> key;
                 case "createItemStack" -> new DisplayStack(material(key),
@@ -316,6 +330,22 @@ public final class FakePaper implements AutoCloseable {
                 case "toString" -> "FakeType[" + key + "]";
                 default -> defaultValue(method);
             });
+        }
+
+        /** A structure kind that knows its key; Paper's type is a class, which no proxy can stand in for. */
+        @SuppressWarnings("removal")
+        private static final class NamedStructure extends org.bukkit.generator.structure.Structure {
+            private final NamespacedKey key;
+
+            private NamedStructure(final NamespacedKey key) {
+                this.key = key;
+            }
+
+            @Override public org.bukkit.generator.structure.StructureType getStructureType() {
+                throw new UnsupportedOperationException("getStructureType");
+            }
+
+            @Override public NamespacedKey getKey() { return this.key; }
         }
 
         private static Material material(final NamespacedKey key) {

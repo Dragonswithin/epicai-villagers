@@ -55,7 +55,9 @@ final class VillagerVillageForgetTest {
     @Test void recordingBarsTheBedsAndThePurgeAtStartDeletesOnlyThatVillagesSavedRows() throws Exception {
         try(var db=open()) {
             seed(db);final var forget=new VillagerVillageForget(db);
-            assertEquals(1,forget.owedToPlayers(List.of("char-a")));
+            assertEquals(List.of(new VillagerVillageForget.Owed("char-a","player-a","minecraft:emerald",3)),forget.owedToPlayers(List.of("char-a")));
+            assertEquals(List.of("char-b","char-a"),forget.owedToPlayers(List.of("char-b","nobody","char-a")).stream()
+                .map(VillagerVillageForget.Owed::identity).toList(),"in the order asked for");
             forget.record(scope(forget),Instant.parse("2026-11-22T12:00:00Z"));
             forget.recordRemoved("village-a",java.util.UUID.fromString(WORLD),List.of("char-a"));
             assertEquals(1,count(db,"farm_plots","village_key='village-a'"),"recording deletes nothing");

@@ -23,7 +23,8 @@ import org.junit.jupiter.api.Test;
  * during an alarm from the overlay taken after that pass's update; they stand down after a quiet spell unless fighting; a crowd of seen
  * threats raises the alarm and calls up every off-duty guard; the alarm wakes sleepers only in
  * a village that has a gather building; a raid under way holds the alarm, with no threat
- * seen, until it ends; and the alarm listener hears each rise and end once, a stop included.
+ * seen, until it ends; the alarm listener hears each rise and end once, a stop included; and an alarm is told with its
+ * cause and how long it stands.
  */
 final class VillagerVillageAlertTest {
     private final VillagerWorldFixture world = new VillagerWorldFixture();
@@ -114,10 +115,15 @@ final class VillagerVillageAlertTest {
         assertEquals(2, alert.update(1L, this.capture, cover(VillagerVillageAlert.ALARM_THREATS, 0), Map.of(), Set.of()).calledUp());
         assertEquals(Set.of("village-a"), alert.alarmedVillages());
         final long held = 1L + VillagerVillageAlert.ALARM_HOLD_TICKS;
+        assertEquals(Optional.of(new VillagerVillageAlert.Alarm(false, VillagerVillageAlert.ALARM_HOLD_TICKS)), alert.alarm("village-a", 1L));
+        assertEquals(Optional.empty(), alert.alarm("village-b", 1L));
         alert.update(held - 1L, this.capture, Map.of(), Map.of(), Set.of());
         assertEquals(Set.of("village-a"), alert.alarmedVillages());
+        assertEquals(Optional.of(new VillagerVillageAlert.Alarm(false, 1L)), alert.alarm("village-a", held - 1L));
+        assertEquals(Optional.of(new VillagerVillageAlert.Alarm(false, 0L)), alert.alarm("village-a", held + 5L), "up until an update lowers it");
         alert.update(held, this.capture, Map.of(), Map.of(), Set.of());
         assertTrue(alert.alarmedVillages().isEmpty());
+        assertEquals(Optional.empty(), alert.alarm("village-a", held));
     }
 
     @Test
@@ -128,6 +134,7 @@ final class VillagerVillageAlertTest {
         assertEquals(2, alert.update(1L, this.capture, Map.of(), Map.of(), Set.of("village-a")).calledUp());
         alert.update(late, this.capture, Map.of(), Map.of(), Set.of("village-a"));
         assertEquals(Set.of("village-a"), alert.alarmedVillages());
+        assertTrue(alert.alarm("village-a", late).orElseThrow().raid());
         assertEquals(0, alert.update(late + 1L, this.capture, Map.of(), Map.of(), Set.of()).stoodDown());
         assertEquals(Set.of("village-a"), alert.alarmedVillages());
         alert.update(late + VillagerVillageAlert.ALARM_HOLD_TICKS, this.capture, Map.of(), Map.of(), Set.of());

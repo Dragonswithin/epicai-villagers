@@ -90,9 +90,9 @@ import org.bukkit.Location;
  * that waits on Core. Each trip's state is kept in {@link VillagerTraderTripStore}: after a restart the
  * road goes on with the request Core resumed, a visit starts its stay anew, and loading or unloading
  * is taken up from what the trader carries. A park stops the trips as a server stop does ({@link #stop}): the
- * stored trips are taken up again once the residents are back, each trader where it stood, or on the road where
- * Core's road had it ({@link #onTheRoadAt}), and its road is settled from there (Minds, 2026-11-13: a park ends
- * no trip). Relief ("Let traders reach it"): {@link VillagerTraderRelief} decides which village
+ * stored trips are taken up again once the residents are back, each trader where it stood, on the road where
+ * Core's road had it ({@link #onTheRoadAt}), or at its bed when it could not return there for about an hour of tries, and its
+ * road is settled from there. Relief ("Let traders reach it"): {@link VillagerTraderRelief} decides which village
  * sends whom to a village in need, with a first step from its own chests as a gift, and begins the trip here; that
  * trip is not bound to one day, since the road has no body where no player watches: it leaves at the hour that brings
  * it there by day, puts its load into the host's chest ({@code DELIVERING}), stays, and takes the road home at the hour

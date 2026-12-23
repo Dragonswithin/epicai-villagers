@@ -18,6 +18,7 @@ import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalLong;
 import java.util.Set;
 import java.util.UUID;
 import java.util.logging.Logger;
@@ -29,7 +30,7 @@ import org.junit.jupiter.api.Test;
  * stance, a body standing whose walks Core did not judge, a body crawling at one check only, or failures from different
  * places trap nobody; a walk that arrives, or a body that stands up or moves, frees it. A body standing whose walks Core
  * found no way off for (API 2.121) is trapped too, held from errands but left to the exits; a failure Core certified a way
- * off for frees either.
+ * off for frees either. How long a body is held is told tick by tick.
  */
 final class VillagerTrappedBodiesTest {
     private final VillagerWorldFixture world = new VillagerWorldFixture();
@@ -89,6 +90,25 @@ final class VillagerTrappedBodiesTest {
         this.trapped.onEvent(this.event(new CoreEventDetail.NavigationEnded(NavigationState.ARRIVED, Optional.empty(), Optional.empty(),
             Optional.empty(), Optional.empty()), "navigation_arrived"));
         assertTrue(this.trapped.trappedActorIds().isEmpty(), "a walk that arrives frees it");
+    }
+
+    @Test
+    void tellsHowMuchLongerABodyIsHeld() {
+        final ActorId raymond = this.raymond.actorId();
+        this.poses.put(raymond, ActorPose.CRAWLING);
+        this.fail(NavigationFailureReason.NO_ROUTE, "no_route");
+        this.fail(NavigationFailureReason.NO_ROUTE, "no_route");
+        this.trapped.tick(1L, this.capture);
+        assertEquals(OptionalLong.empty(), this.trapped.heldFor(raymond, 1L), "not trapped yet");
+        final long trappedAt = 1L + VillagerTrappedBodies.CHECK_PERIOD_TICKS;
+        this.trapped.tick(trappedAt, this.capture);
+        assertEquals(OptionalLong.of(VillagerTrappedBodies.FIRST_WAIT_TICKS), this.trapped.heldFor(raymond, trappedAt));
+        final long last = trappedAt + VillagerTrappedBodies.FIRST_WAIT_TICKS - 1L;
+        assertEquals(OptionalLong.of(1L), this.trapped.heldFor(raymond, last));
+        assertTrue(this.trapped.heldActorIds(last).contains(raymond));
+        assertEquals(OptionalLong.empty(), this.trapped.heldFor(raymond, last + 1L), "let try again, as heldActorIds says");
+        assertTrue(this.trapped.heldActorIds(last + 1L).isEmpty());
+        assertEquals(OptionalLong.empty(), this.trapped.heldFor(ActorId.random(), trappedAt));
     }
 
     @Test

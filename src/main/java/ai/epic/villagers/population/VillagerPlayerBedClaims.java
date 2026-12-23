@@ -17,7 +17,8 @@ import org.bukkit.World;
  * point in its world lies within {@link #CLAIM_RADIUS_BLOCKS} of its head block, which covers
  * both halves of the bed. {@link #unclaimed} filters a village's bed scan for population fill, and
  * {@link VillagerReplacementCoordinator} asks {@link #claimed} before replacing a dead resident.
- * Immediately before authorizing a replacement, it checks the current respawn points again. Server-thread only.</p>
+ * Immediately before authorizing a replacement, it checks the current respawn points again. {@link VillagerParkedReturns} asks
+ * before a resident missing since an unpark is made at its bed. Server-thread only.</p>
  */
 public final class VillagerPlayerBedClaims {
     static final double CLAIM_RADIUS_BLOCKS = 2.5D;

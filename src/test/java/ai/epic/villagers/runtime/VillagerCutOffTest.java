@@ -1,6 +1,7 @@
 package ai.epic.villagers.runtime;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import ai.epic.core.api.WorldPosition;
 import ai.epic.core.api.actor.ActorId;
@@ -20,8 +21,8 @@ import org.junit.jupiter.api.Test;
 /**
  * Unit tests for {@link VillagerCutOff}: a walk home that fails on routing with no progress is asked once with water,
  * then as a dig out; progress is measured from where the first failed walk began, so a body that only moves about its
- * trap between walks still reaches the dig out; a bed entry failed away from the bed counts as a failed walk home; and
- * real progress clears the count.
+ * trap between walks still reaches the dig out; a bed entry failed away from the bed counts as a failed walk home; real
+ * progress clears the count; and the ticks until a walk is asked again agree with whether it may be asked.
  */
 final class VillagerCutOffTest {
     private final VillagerWorldFixture world = new VillagerWorldFixture();
@@ -62,6 +63,12 @@ final class VillagerCutOffTest {
         assertEquals(VillagerCutOff.Verdict.DIG, this.cutOff.bedEntryFailed("Hope", this.hope, this.at(588.0D, 55.0D, -1093.0D), bed, 2L));
         assertEquals(VillagerCutOff.Verdict.BACK_OFF, this.cutOff.bedEntryFailed("Hope", this.hope, this.at(589.0D, 54.0D, -1092.0D), bed, 3L));
         assertEquals(false, this.cutOff.mayAsk(this.hope, VillagerCutOff.Purpose.HOME, 4L), "and the walk home backs off");
+        final long left = this.cutOff.askedAgainIn(this.hope, VillagerCutOff.Purpose.HOME, 4L);
+        assertTrue(left > 0L && left <= VillagerCutOff.MAX_WAIT_TICKS, "asked again in " + left);
+        assertEquals(false, this.cutOff.mayAsk(this.hope, VillagerCutOff.Purpose.HOME, 4L + left - 1L));
+        assertTrue(this.cutOff.mayAsk(this.hope, VillagerCutOff.Purpose.HOME, 4L + left));
+        assertEquals(0L, this.cutOff.askedAgainIn(this.hope, VillagerCutOff.Purpose.HOME, 4L + left));
+        assertEquals(0L, this.cutOff.askedAgainIn(ActorId.random(), VillagerCutOff.Purpose.HOME, 4L), "nobody else waits");
     }
 
     @Test

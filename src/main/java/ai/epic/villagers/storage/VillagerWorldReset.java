@@ -22,8 +22,8 @@ import java.util.stream.Stream;
 
 /**
  * Clears what Villagers keeps of a world that has been replaced by a new one, at enable and before any resident, village
- * or trip is loaded (asked how a world reset is to reach every plugin: "Automatic on a new world"; the
- * cost named to him was that a world swapped by mistake, or restored under a new id, silently wipes every village,
+ * or trip is loaded (how a world reset is to reach every plugin: "Automatic on a new world"; the
+ * known cost is that a world swapped by mistake, or restored under a new id, silently wipes every village,
  * resident and memory of it).
  *
  * <p>Villagers keeps world ids, never world names: a resident's {@code world_id}, and every village key, plot key and

@@ -119,6 +119,16 @@ public final class VillagerResidentRoster {
             .toList();
     }
 
+    /**
+     * Finds residents by name, as an operator types it. Two residents may share a name.
+     *
+     * @param identityName a name, in any case
+     * @return the residents so named, ordered by bed slot
+     */
+    public List<VillagerResident> named(final String identityName) {
+        return this.all().stream().filter(resident -> resident.identityName().equalsIgnoreCase(identityName)).toList();
+    }
+
     /** @return the number of recorded residents */
     public int size() {
         return this.residents.size();

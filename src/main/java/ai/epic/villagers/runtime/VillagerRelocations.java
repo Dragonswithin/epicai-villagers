@@ -12,6 +12,7 @@ import ai.epic.core.api.navigation.NavigationRequestId;
 import ai.epic.core.api.navigation.NavigationService;
 import ai.epic.villagers.api.VillagerEngagementRequest;
 import ai.epic.villagers.api.VillagerEngagementState;
+import ai.epic.villagers.population.VillagerForgetOutcome;
 import ai.epic.villagers.population.VillagerForgottenVillages;
 import ai.epic.villagers.population.VillagerResident;
 import ai.epic.villagers.population.VillagerResidentRoster;
@@ -38,7 +39,8 @@ import org.bukkit.Location;
  * over", by "Trader road", and "Go as bedless guests").
  *
  * <p>{@link #depart} is called by {@link VillagerForgottenVillages} for each resident as its village is forgotten.
- * It picks the nearest village of the last capture that is not forgotten, gives the resident a guest slot there,
+ * {@link #fate} names the nearest village of the last capture that is not forgotten, or says why a resident cannot be sent:
+ * a trader's trip, no actor in Core to send, or no such village. {@link #depart} goes by it, gives the resident a guest slot there,
  * a place at that village's middle that stands for the bed it does not have ({@code guest_slots}), has Core
  * {@code ActorService.rekey} its actor to that slot's owner key and moves its roster row
  * ({@link VillagerResidentRoster#move}). From that moment it is a member of the new village and of no forgotten
@@ -224,14 +226,24 @@ public final class VillagerRelocations implements VillagerForgottenVillages.Relo
     }
 
     @Override
-    public Optional<String> destination(final VillagerResident resident, final String fromVillage) {
-        return this.nearest(resident, fromVillage).map(village -> village.key());
+    public VillagerForgetOutcome.Fate fate(final VillagerResident resident, final String fromVillage) {
+        if (this.onTrips.get().contains(resident.actorId())) {
+            return VillagerForgetOutcome.Fate.removed(resident, "away on a trader's trip");
+        }
+        if (!this.actors.byOwnerKey(resident.owner().ownerKey()).succeeded()) {
+            return VillagerForgetOutcome.Fate.removed(resident, "EpicAI-Core has no actor for it: parked, or its body is lost");
+        }
+        return this.nearest(resident, fromVillage).map(village -> VillagerForgetOutcome.Fate.goes(resident, village.key()))
+            .orElseGet(() -> VillagerForgetOutcome.Fate.removed(resident, this.capture.complete()
+                ? "no other village of that world has a resident with a living body now"
+                : "the villages have not been read yet since the server started"));
     }
 
     @Override
     public boolean depart(final VillagerResident resident, final String fromVillage) {
-        final VillagerResidentCapture.Village village = this.nearest(resident, fromVillage).orElse(null);
-        if (village == null || this.onTrips.get().contains(resident.actorId())) {
+        final VillagerResidentCapture.Village village = this.fate(resident, fromVillage).goesTo()
+            .map(this.capture.villages()::get).orElse(null);
+        if (village == null) {
             return false;
         }
         final VillageBedOwnerKey old = resident.owner();

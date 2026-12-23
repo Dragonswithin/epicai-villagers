@@ -23,15 +23,17 @@ import org.bukkit.configuration.file.YamlConfiguration;
 /**
  * Where each parked resident stood and how its body was, kept on disk so that an unpark puts it back
  * there and not at its bed (Minds, 2026-11-13: a park is to be neutral; the maintainer's rule that nothing stuck
- * gets away except through the world means a park may move nobody).
+ * gets away except through the world means a park may move nobody). The maintainer made one exception ("Home after an
+ * hour"): one that could not return there for about an hour of tries comes home to its bed ({@link VillagerParkedReturns}).
  *
  * <p>{@link VillagerResidentParking} {@link #keep}s each character's place, and its health, hunger, fire, air and
  * status effects as Core reads them ({@link Vitals}), before it removes the actor, and {@link #save}s the file
- * ({@value #FILE_NAME}, written atomically) beside the kept inventories before the first removal. The
- * unpark makes the body at the kept place with those vitals ({@link Vitals#bodyState}, Core API 2.119's
+ * ({@value #FILE_NAME}, written atomically) beside the kept inventories before the first removal.
+ * {@link VillagerParkedReturns} makes the body, wherever it returns, with those vitals ({@link Vitals#bodyState}, Core API 2.119's
  * body state, given only to the ensure that makes the body; an entry without fire, air or effects is unreadable, none
  * having been kept before 2.119 on any server) and {@link #forget}s the entry once the body is
- * back or its ensure has failed. Entries are keyed by the character's identity. Not thread-safe; used on the server thread.</p>
+ * back or nobody waits for it any more. A return Core refuses keeps the entry for the next try. Entries are keyed by the
+ * character's identity. Not thread-safe; used on the server thread.</p>
  */
 public final class VillagerParkedBodies {
     /** File name inside the plugin data folder. */

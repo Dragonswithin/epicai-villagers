@@ -25,7 +25,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
  * Tests {@link VillagerLostBeds} and the roster's bed move: a resident whose bed block is gone takes the nearest
  * free bed as the same character in the same Core actor, the move survives a reload, a resident with a bed is left
  * alone, and a bed another resident or a pending replacement holds, a missing free bed and a Core refusal leave it
- * a guest in its old slot.
+ * a guest in its old slot. One Core has no actor for keeps its slot, and no bed is looked for until it is back.
  */
 @ExtendWith(VillagerTestDatabase.class)
 final class VillagerLostBedsTest {
@@ -120,5 +120,29 @@ final class VillagerLostBedsTest {
         this.core.actors.rekeyFails = false;
         assertEquals(12, beds.tick().orElseThrow().owner().bedX());
         assertTrue(roster.byOwner(neighbour).isPresent());
+    }
+
+    @Test
+    void oneCoreHasNoActorForKeepsItsSlotAndLooksForNoBedUntilItIsBack(final VillagerDatabase database) throws Exception {
+        final VillagerResidentRoster roster = VillagerResidentRoster.load(database);
+        final VillageBedOwnerKey lost = this.resident(roster, 0, "Ada", false);
+        final Location free = this.freeBed(12);
+        final int[] scans = {0};
+        final VillagerLostBeds beds = new VillagerLostBeds(this.core.actors, roster, (w, center) -> {
+            scans[0]++;
+            return List.copyOf(this.scanned);
+        }, id -> this.world.world(), () -> this.reserved, Logger.getLogger("test"));
+        final var body = this.core.actors.snapshots.remove(lost.actorId());
+
+        assertTrue(beds.tick().isEmpty());
+        assertTrue(beds.tick().isEmpty());
+        assertEquals(0, scans[0], "there is nobody to move, so nothing is scanned");
+        assertTrue(roster.byOwner(lost).isPresent());
+        assertTrue(beds.keptForTheBedless((w, center) -> List.of(free)).find(this.world.world(), free).isEmpty(),
+            "but the bed is kept for it");
+
+        this.core.actors.register(body);
+        assertEquals(12, beds.tick().orElseThrow().owner().bedX());
+        assertEquals(1, scans[0]);
     }
 }

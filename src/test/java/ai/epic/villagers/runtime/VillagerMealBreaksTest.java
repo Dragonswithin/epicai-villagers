@@ -12,6 +12,7 @@ import ai.epic.villagers.api.VillagerScheduleKind;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.OptionalInt;
 import java.util.Set;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -20,8 +21,8 @@ import org.junit.jupiter.api.Test;
  * Unit tests for {@link VillagerMealBreaks}: a hungry on-duty guard takes a meal break until it
  * is fed or the break times out, with no supply from Villagers, and fighting, held, off-duty, and
  * unreadable guards take no break; a hungry awake worker takes one only while it carries food,
- * or once it starves without any, so the storehouse may serve it; and each change of a resident's hunger, starving,
- * at the edge and fed, is told once.
+ * or once it starves without any, so the storehouse may serve it; each change of a resident's hunger, starving,
+ * at the edge and fed, is told once; and a food bar Core cannot read is not taken for an empty one.
  */
 final class VillagerMealBreaksTest {
     private final VillagerCoreApiFixture core = new VillagerCoreApiFixture();
@@ -60,6 +61,16 @@ final class VillagerMealBreaksTest {
         this.core.state.food.put(this.guard.actorId(), VillagerMealBreaks.MEAL_FOOD_LEVEL);
         upkeep.tick(21L, this.capture, Map.of(), Set.of());
         assertEquals(Set.of(), upkeep.eatingActorIds());
+    }
+
+    @Test
+    void aFoodBarIsReadOrSaidToBeUnknown() {
+        final VillagerMealBreaks upkeep = new VillagerMealBreaks(this.core.state, this.core.inventory);
+        this.core.state.food.put(this.guard.actorId(), 0);
+        assertEquals(OptionalInt.of(0), upkeep.foodLevel(this.guard.actorId()));
+        this.core.state.hungerUnreadable.add(this.guard.actorId());
+        assertEquals(OptionalInt.empty(), upkeep.foodLevel(this.guard.actorId()));
+        assertTrue(upkeep.eatingActorIds().isEmpty(), "looking starts no meal");
     }
 
     @Test

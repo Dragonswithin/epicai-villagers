@@ -2,7 +2,10 @@ package ai.epic.villagers.defence;
 
 import java.io.IOException;
 import java.util.Optional;
+import java.util.SortedMap;
+import java.util.TreeMap;
 import java.util.UUID;
+import java.util.function.Function;
 import java.util.logging.Logger;
 import org.bukkit.GameMode;
 import org.bukkit.Location;
@@ -38,7 +41,9 @@ import org.bukkit.inventory.InventoryHolder;
  * </ul>
  * <p>The ledger decides; its standings are saved after every change
  * ({@link VillagerHostilityStore}), and a failed save is logged while the standing is kept in
- * memory. The warnings are a resident's lines, said above its head and in the offending player's
+ * memory. {@code /epicaivillagers hostility} and the AI tools' {@code pardon_player} read what stands
+ * against a player here and clear it ({@link #held}, {@link #pardon}), and find the player through
+ * {@link #players}. The warnings are a resident's lines, said above its head and in the offending player's
  * chat ({@link VillagerResidentLookout#say}). Players
  * with the {@value #EXEMPT_PERMISSION} permission (default false) and spectators commit no
  * offence. A village that turns hostile, or a hostile player who offends again, is reported to
@@ -53,6 +58,7 @@ public final class VillagerVillageDefence implements Listener {
 
     private final VillagerHostilityLedger ledger;
     private final VillagerHostilityStore store;
+    private final VillagerKnownPlayers players;
     private final Logger logger;
     private VillagerResidentLookout residents = VillagerResidentLookout.NONE;
 
@@ -61,15 +67,18 @@ public final class VillagerVillageDefence implements Listener {
      *
      * @param ledger the hostility ledger, loaded from the store
      * @param store where the ledger is kept
+     * @param players finds and names the players on record
      * @param logger plugin logger for save failures
      */
     public VillagerVillageDefence(
         final VillagerHostilityLedger ledger,
         final VillagerHostilityStore store,
+        final VillagerKnownPlayers players,
         final Logger logger
     ) {
         this.ledger = java.util.Objects.requireNonNull(ledger, "ledger");
         this.store = java.util.Objects.requireNonNull(store, "store");
+        this.players = java.util.Objects.requireNonNull(players, "players");
         this.logger = java.util.Objects.requireNonNull(logger, "logger");
     }
 
@@ -94,8 +103,55 @@ public final class VillagerVillageDefence implements Listener {
         return this.ledger.hostile(player, villageKey, world.getFullTime());
     }
 
+    /** @return finds and names the players on record */
+    public VillagerKnownPlayers players() {
+        return this.players;
+    }
+
     /**
-     * Forgives a player in every village.
+     * Reads what stands against a player now. What has run out by its village's world is left out, though the ledger drops
+     * it only at the next look.
+     *
+     * @param player the player
+     * @param worlds a loaded world by ID, null for one that is not
+     * @return their warning or hostility by village key, in key order; one whose world is not loaded counts, since its time
+     *     is not known
+     */
+    public SortedMap<String, VillagerHostilityLedger.Standing> held(final UUID player, final Function<UUID, World> worlds) {
+        final SortedMap<String, VillagerHostilityLedger.Standing> held = new TreeMap<>();
+        this.ledger.standings().forEach((key, standing) -> {
+            if (key.player().equals(player)) {
+                final World world = world(key.villageKey(), worlds);
+                if (world == null || !standing.over(world.getFullTime())) {
+                    held.put(key.villageKey(), standing);
+                }
+            }
+        });
+        return held;
+    }
+
+    /** The world of a village, whose key is the slot of one of its beds, {@code world:x:y:z}; null when it is not loaded. */
+    private static World world(final String villageKey, final Function<UUID, World> worlds) {
+        try {
+            return worlds.apply(UUID.fromString(villageKey.split(":", 2)[0]));
+        } catch (final IllegalArgumentException noWorld) {
+            return null;
+        }
+    }
+
+    /**
+     * Reads the file for a player, since {@link #pardon} only logs a save that failed.
+     *
+     * @param player the player
+     * @return whether a warning or hostility against them is saved, which the next start would load
+     * @throws IOException when the file cannot be read
+     */
+    public boolean saved(final UUID player) throws IOException {
+        return this.store.load().standings().keySet().stream().anyMatch(key -> key.player().equals(player));
+    }
+
+    /**
+     * Forgives a player in every village. A save that fails is logged, and the pardon then lasts until the next start.
      *
      * @param player the player
      * @return true when any village held a warning or hostility against them
@@ -108,7 +164,7 @@ public final class VillagerVillageDefence implements Listener {
         return pardoned;
     }
 
-    /** @return every warning and hostility on record */
+    /** @return every warning and hostility on record, also those that have run out and were not looked at since */
     public java.util.Map<VillagerHostilityLedger.Key, VillagerHostilityLedger.Standing> standings() {
         return this.ledger.standings();
     }

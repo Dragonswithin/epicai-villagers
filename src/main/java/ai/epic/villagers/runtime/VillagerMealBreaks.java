@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.OptionalInt;
 import java.util.Set;
 
 /**
@@ -274,6 +275,15 @@ public final class VillagerMealBreaks {
     public boolean atTheEdgeByFood(final ActorId actorId) {
         final int food = this.food(actorId);
         return food >= 0 && food <= EDGE_FOOD_LEVEL;
+    }
+
+    /**
+     * @param actorId a resident
+     * @return its food bar now, 0 to 20, empty when Core cannot read it
+     */
+    OptionalInt foodLevel(final ActorId actorId) {
+        final int food = this.food(actorId);
+        return food < 0 ? OptionalInt.empty() : OptionalInt.of(food);
     }
 
     /** @return a resident's food level, -1 when Core cannot read it */

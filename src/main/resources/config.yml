@@ -175,3 +175,16 @@ logging:
   # /epicaivillagers activity-log on|off switches it at once, and the choice is kept across restarts in villagers.db;
   # this value sets it only until an operator first chooses.
   activity: false
+
+# What an AI assistant on this computer may do with this plugin. It connects through this plugin's
+# jar (README, "Connect an assistant") and a private file, ai-tools.sock in this folder. Only the
+# system account that runs the server can use that file, and it opens no network port. Read when the
+# server starts.
+#   off   nothing; the file does not exist (default)
+#   read  look at the villages, their residents and the replacements owed
+#   full  also switch the residents' activity log, forget a village and pardon a player, as the
+#         /epicaivillagers commands activity-log, forget and hostility pardon do. A change is planned
+#         first and logged, and one that nothing can undo needs a second agreement. No access lets an
+#         assistant give residents items or move them.
+ai-tools:
+  access: "off"

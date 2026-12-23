@@ -25,7 +25,8 @@ import org.junit.jupiter.api.Test;
  * Unit tests for {@link VillagerChestReads}: a village is whole only when every storage chest is loaded, a village
  * with no chest is whole, and the wait is said once a state and its end once; what a village's chests hold is summed
  * over them, and its first reachable chest gives its level. The native standpoint resolver distinguishes unloaded,
- * inaccessible and destroyed storage. A counting world separates native focus checks from route geometry.
+ * inaccessible and destroyed storage. A counting world separates native focus checks from route geometry. The report's
+ * reads give the same stock and forget no chest, which only the villages' own reads may do.
  */
 final class VillagerChestReadsTest {
     private final VillagerWorldFixture world = new VillagerWorldFixture();
@@ -282,6 +283,42 @@ final class VillagerChestReadsTest {
         assertEquals(5, reads.countAtVillageLevel(near, item));
         this.farLoaded = false;
         assertEquals(3, reads.countAtVillageLevel(near, item));
+    }
+
+    @Test
+    void aReportReadsTheSameStockAndLeavesAGoneChestCatalogued() {
+        final var catalog = new VillagerVillageFeatureCatalog(new VillagerFeatureStandpointResolver());
+        final var bread = new ItemKey("minecraft:bread");
+        for (int x : List.of(4, 20, 36)) {
+            this.world.set(x, 64, 4, Material.CHEST);
+            this.world.set(x - 1, 63, 4, Material.GRASS_BLOCK);
+        }
+        final var loaded = VillagerStorehouse.paper();
+        final var reads = new VillagerChestReads(catalog, new VillagerStorehouse.ContentsReader() {
+            @Override public boolean loaded(final World w, final int x, final int y, final int z) {
+                return loaded.loaded(w, x, y, z);
+            }
+            @Override public Map<ItemKey, Integer> contents(final World w, final int x, final int y, final int z) {
+                assertTrue(this.loaded(w, x, y, z), "unloaded storage must never be inspected");
+                return Map.of(bread, x);
+            }
+        }, ignored -> this.world.world(), Logger.getAnonymousLogger());
+        catalog.observe("v", this.world.world(), List.of(4, 20, 36).stream()
+            .map(x -> new VillagerFeatureSighting(VillagerVillageFeatureKind.STORAGE, this.world.worldId(), x, 64, 4)).toList(), 1);
+        this.world.unloadedChunks.add("2,0");
+        this.world.set(20, 64, 4, Material.STONE);
+
+        assertEquals(new VillagerChestReads.Stock(2, 1, Map.of(bread, 4)), reads.stock("v"));
+        assertArrayEquals(new int[] {1, 2}, reads.standing("v"));
+        this.world.set(20, 64, 4, Material.CHEST);
+        assertEquals(new VillagerChestReads.Stock(3, 1, Map.of(bread, 24)), reads.stock("v"), "the look forgot no chest");
+
+        this.world.set(20, 64, 4, Material.STONE);
+        assertArrayEquals(new int[] {1, 2}, reads.counts("v"), "both say the same");
+        this.world.set(20, 64, 4, Material.CHEST);
+        assertArrayEquals(new int[] {1, 2}, reads.counts("v"), "the villages' own read did forget it");
+        assertEquals(new VillagerChestReads.Stock(2, 1, Map.of(bread, 4)), reads.stock("v"));
+        assertEquals(new VillagerChestReads.Stock(0, 0, Map.of()), reads.stock("village-with-no-chest"));
     }
 
     @Test

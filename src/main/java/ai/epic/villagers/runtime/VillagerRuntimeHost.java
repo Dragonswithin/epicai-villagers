@@ -74,7 +74,8 @@ import org.bukkit.plugin.java.JavaPlugin;
  * ({@link VillagerStorehouseStock}); then guards' gear ({@link VillagerGuardGear}), meal breaks
  * ({@link VillagerMealBreaks}), guard patrols, shelter from rain and alarms, farm, forest and herd
  * work, feature itineraries, the daily rhythm, engagement facing, and (every
- * {@link #REPLACEMENT_PERIOD_TICKS}) death replacement followed by population fill.</p>
+ * {@link #REPLACEMENT_PERIOD_TICKS}) the residents an unpark could not bring back yet ({@link VillagerResidentParking})
+ * or Core lost ({@link ai.epic.villagers.population.VillagerLostResidents}), then death replacement and population fill.</p>
  *
  * <p>Every coordinator, and the activity reporter, reads the capture through the alert's overlay,
  * in which called-up guards are active and on duty and the sleepers of an alarmed village with a
@@ -118,7 +119,8 @@ import org.bukkit.plugin.java.JavaPlugin;
  * keep their existing order in the host.</p>
  *
  * <p>The operator's levers and reports over these owners are {@link VillagerOperatorLevers} ({@link #levers}),
- * which reads this host's captures, busy sets and pass counts at each call.</p>
+ * which reads this host's captures, busy sets and pass counts at each call. {@link VillagerRuntimeReads}
+ * ({@link #reads}) gives the AI tools the same owners' answers, to look at only.</p>
  *
  * <p>Size: this file is past the 800-line review point, and the decision is to retain the pass order and the
  * work-arbitration builders here ({@code tick}, {@code preemptWork}, {@code holdPreemption}, {@code tradeWork},
@@ -160,6 +162,7 @@ public final class VillagerRuntimeHost {
     private final VillagerRelocations relocations;
     private Runnable forgottenSweep = () -> { };
     private Runnable lostBeds = () -> { };
+    private final ai.epic.villagers.population.VillagerLostResidents lostResidents;
     private final VillagerVillageFeatureCatalog catalog;
     private final VillagerFeatureSurveys featureSurveys;
     private final VillagerGuardPatrolCoordinator guards;
@@ -359,9 +362,11 @@ public final class VillagerRuntimeHost {
     private Set<ActorId> driven = Set.of();
     /** {@link #driven} leaving out residents held only because they starve with no food carried: a hand-back may still use them. */
     private Set<ActorId> drivenButStarving = Set.of();
-    /** Last pass's economy owners and the residents each drives, in the order they ran, to name what keeps a resident. */
     /** The operator's levers and reports over these owners. */
     private final VillagerOperatorLevers levers;
+    /** What the AI tools may read of these owners. */
+    private final VillagerRuntimeReads reads;
+    /** Last pass's economy owners and the residents each drives, in the order they ran, to name what keeps a resident. */
     private Map<String, Set<ActorId>> lastHolders = Map.of();
     /** The server ticks at which a pass last began, last ran through to its end, and last rested or found the villages parked. */
     private long lastPassBegan = Long.MIN_VALUE;
@@ -397,7 +402,7 @@ public final class VillagerRuntimeHost {
      * Composes the production host.
      *
      * @param plugin owning plugin
-     * @param api Core API
+     * @param coreApi Core's API as it is; the owners read it with what residents owe left out ({@link VillagerObligationReads})
      * @param roster durable resident roster
      * @param directory live binding index shared with the public services
      * @param replacements death-replacement coordinator
@@ -1457,12 +1462,17 @@ public final class VillagerRuntimeHost {
             throw new IllegalStateException("EpicAI Villagers could not read its residents' journeys: " + failure.getMessage(), failure);
         }
         this.parking.relocating(this.relocations::relocating);
+        this.parking.replacementDebts(replacements::debtAt);
+        final ai.epic.villagers.population.VillagerPlayerBedClaims playersBeds = ai.epic.villagers.population.VillagerPlayerBedClaims.paper();
+        this.parking.claimedBeds((world, bed) -> playersBeds.claimed(world, bed.bedX(), bed.bedY(), bed.bedZ()));
         this.parking.bodilessPlaces((identity, actor) -> this.relocations.onTheRoadAt(identity, actor)
             .or(() -> this.traders.onTheRoadAt(actor)));
         replacements.guestSlots(this.relocations::guestSlot);
         this.relocations.onLost(resident -> replacements.putBack(resident, "the road to its new village"));
+        final java.util.function.Predicate<ai.epic.villagers.population.VillagerTraderTripStore.Row> onItsRoad =
+            row -> row.phase().equals("OUTBOUND") || row.phase().equals("RETURNING");
         replacements.sparingBodiless(actorId -> this.traders.travelling(actorId) || this.relocations.onTheRoad(actorId) || trips.trips().stream()
-            .anyMatch(row -> row.actorId().equals(actorId.value()) && (row.phase().equals("OUTBOUND") || row.phase().equals("RETURNING"))));
+            .anyMatch(row -> row.actorId().equals(actorId.value()) && onItsRoad.test(row)));
         this.neighbourTrades.visitors(this.traders::visitors, VillagerTravellingTraders.REASON);
         this.crafting.visitorProduction(new VillagerVisitorCrafts(api.inventory(),this.wishlists::wishes,
             this.traders::visitorsOf,this.traders::shopping,this.neighbourTrades::production,this.neighbourTrades::spareItems));
@@ -1471,15 +1481,17 @@ public final class VillagerRuntimeHost {
         this.holds = this.holdPreemption();
         this.farms.deferDeposits(this.hillErrands::defersDeposit);
         this.traders.holdTrips(village -> this.errandHolds.villages(VillagerErrandHolds.TRADE).contains(village));
-        // A trader away keeps its bed, whatever Core lists; one Core knows no more for ten awake minutes is put back at its
-        // bed as the same character, as a body Core lost at a start is (same identity): nothing in the
-        // world killed it.
-        population.keepingBedsOf(() -> trips.trips().stream()
-            .map(row -> directory.residentForActor(new ActorId(row.actorId())))
-            .flatMap(java.util.Optional::stream).map(ai.epic.villagers.population.VillagerResident::bedSlotKey)
-            .collect(java.util.stream.Collectors.toSet()));
+        // Every resident keeps its bed, whatever Core lists. A trader Core knows no more for ten awake minutes, and anyone else
+        // Core has lost, is put back at its bed as the same character, as a body Core lost at a start is (same identity):
+        // nothing in the world killed it.
         this.traders.lostTraders(actorId -> api.actors().snapshot(actorId).value().isPresent(),
             actorId -> replacements.recordBodyMissing(actorId, "the road it was lost on"));
+        this.lostResidents = new ai.epic.villagers.population.VillagerLostResidents(api.actors(), roster,
+            resident -> this.parking.bringsBack(resident.identityId()) || replacements.debtAt(resident.bedSlotKey()).isPresent()
+                || population.provisioning(resident.owner()) || this.relocations.relocating(resident.identityId())
+                || trips.trips().stream().anyMatch(row -> row.identityId().equals(resident.identityId()) && onItsRoad.test(row))
+                || roster.visitingSeller(resident),
+            resident -> replacements.putBack(resident, "its lists any more"));
         this.reliefFacts = new VillagerReliefFacts(() -> union(this.upkeep.atTheEdgeActorIds(), this.upkeep.starvingActorIds()),
             api.inventory(), this.chestReads, this.farms::fieldCounts, this.forests::rootCandidates, this.forests::treesSurveyed);
         // Sales from a village's store (API 3.4): what its chests spare above its keep, fetched by the selling resident.
@@ -1593,7 +1605,7 @@ public final class VillagerRuntimeHost {
             .on(CoreEventKind.ACTOR_LIFECYCLE, "resident_deaths", replacements::onLifecycleEvent)
             .on(CoreEventKind.ACTOR_LIFECYCLE, "death_places", new VillagerHostileDeaths(() -> this.capture, directory, this.errandHolds,
                 this.deathPlaces, Bukkit::getWorld, Bukkit::getCurrentTick, this.guards::reportDeath)::onDeath);
-        this.levers = new VillagerOperatorLevers(new VillagerOperatorLevers.Host() {
+        final VillagerOperatorLevers.Host seen = new VillagerOperatorLevers.Host() {
             @Override public VillagerResidentCapture capture() { return VillagerRuntimeHost.this.capture; }
             @Override public VillagerResidentCapture dutyCapture() { return VillagerRuntimeHost.this.dutyCapture; }
             @Override public Map<ActorId, String> busyForEncounters() { return VillagerRuntimeHost.this.busyForEncounters(); }
@@ -1606,9 +1618,27 @@ public final class VillagerRuntimeHost {
             @Override public long lastPassEnded() { return VillagerRuntimeHost.this.lastPassEnded; }
             @Override public long lastPassIdle() { return VillagerRuntimeHost.this.lastPassIdle; }
             @Override public long passesFailed() { return VillagerRuntimeHost.this.passesFailed; }
-        }, this.traders, this.episodes, this.construction, this.dirtPit, this.farmBuilding, this.forests, this.wishlists, this.activity, this.guards, this.roam, this.rhythm, this.reconciler, this.encounters, this.alert, this.neighbourTrades, this.doorBarricade, this.guardPosts, this.rally, api, new VillagerFoodReport(this.upkeep, this.farms, this.farmBuilding,
-            this.chestReads, this.chestReads::contents, actorId -> api.inventory().snapshot(actorId).value()
-                .map(ai.epic.core.api.inventory.InventorySnapshot::aggregateCounts)));
+        };
+        final VillagerPlanReport plan = new VillagerPlanReport(seen, this.construction, this.dirtPit, this.farmBuilding, this.forests,
+            this.wishlists, this.activity, this.guards, this.roam, this.rhythm, new VillagerFoodReport(this.upkeep, this.farms, this.farmBuilding,
+                this.chestReads::stock, actorId -> api.inventory().snapshot(actorId).value()
+                    .map(ai.epic.core.api.inventory.InventorySnapshot::aggregateCounts)), Bukkit::getCurrentTick);
+        this.levers = new VillagerOperatorLevers(seen, this.traders, this.episodes, this.guards, this.reconciler, this.encounters, this.alert,
+            this.neighbourTrades, this.doorBarricade, this.guardPosts, this.rally, api, plan);
+        this.reads = new VillagerOwnerReads(seen, plan, this.alert, this.activityReporter, this.policyActivities, this.wishlists, this.obligationReads, this.upkeep,
+            new VillagerResidentWaits(new VillagerResidentWaits.Sources() {
+                @Override public VillagerResidentParking.State parking() { return VillagerRuntimeHost.this.parking.state(); }
+                @Override public boolean relocating(final java.util.UUID identityId) {
+                    return VillagerRuntimeHost.this.relocations.relocating(identityId);
+                }
+                @Override public java.util.Optional<ai.epic.villagers.population.VillagerMissingResident> missing(final java.util.UUID identityId) {
+                    return VillagerRuntimeHost.this.parking.missing().stream()
+                        .filter(missing -> missing.resident().identityId().equals(identityId)).findFirst();
+                }
+                @Override public Set<ActorId> shelteringUnarmed() { return VillagerRuntimeHost.this.reconciler.shelteringUnarmed(); }
+                @Override public int[] chests(final String villageKey) { return VillagerRuntimeHost.this.chestReads.standing(villageKey); }
+            }, this.rest, this.alert, this.engagements, this.trapped, this.upkeep, this.cutOff, this.wake, Bukkit::getCurrentTick),
+            this.rest::resting, this.relocations::relocating, Bukkit::getCurrentTick);
         this.fishing.phaseSurveys(
             this.afterTick,
             Bukkit::getCurrentTick, view -> !this.serverStopping && this.parking.active() && !this.rest.resting()
@@ -1625,6 +1655,11 @@ public final class VillagerRuntimeHost {
     /** @return the operator's levers and reports, for the command handler */
     public VillagerOperatorLevers levers() {
         return this.levers;
+    }
+
+    /** @return what the behaviours know of villages and residents, for the AI tools to look at */
+    public VillagerRuntimeReads reads() {
+        return this.reads;
     }
 
     /** Ends a hill farmer's patrol, stroll and walk home before it stores its harvest; the walk home is asked again after. */
@@ -2653,6 +2688,9 @@ public final class VillagerRuntimeHost {
             this.deathPlaces.tick(currentTick, this.capture.residents(), Bukkit::getWorld);
             this.errandHolds.tick(currentTick, this.capture);
             if (currentTick >= this.nextReplacementTick) {
+                // Before anyone new comes: who an unpark could not bring back is tried again, and who Core lost is put back.
+                this.parking.tick();
+                this.lostResidents.tick(currentTick);
                 replacement = this.replacements.tick();
                 // A resident whose bed is gone is offered a free bed before a new character is made for it.
                 this.lostBeds.run();

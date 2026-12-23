@@ -29,8 +29,8 @@ import java.util.logging.Logger;
  * Puts back the house blocks a village lost without a witnessed blast, by the maintainer's rule of 2026-12-01: "If I'm a player
  * and I wanto move into a village and upgrade the villagers house I should be able to do that without the villagers
  * attempting to rebuild the smaller hut inside that improved house. But I do want villagers to replace bed and repair
- * walls that players just take leaving villagers without a bed or with an unsafe house." In the question dialog he
- * chose "Upgrade only if house is closed": a house whose bed lies in no closed room of Core's building survey is
+ * walls that players just take leaving villagers without a bed or with an unsafe house." The choice for it is
+ * "Upgrade only if house is closed": a house whose bed lies in no closed room of Core's building survey is
  * mended whoever opened it; a closed one is left as built only when a player has placed blocks there.
  *
  * <p>Live 2026-12-01 on the test server: a creeper opened a Wallbrook house on 2026-11-16, before repair claims were kept across

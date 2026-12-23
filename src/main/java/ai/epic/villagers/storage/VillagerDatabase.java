@@ -714,6 +714,20 @@ public final class VillagerDatabase implements AutoCloseable {
     }
 
     /**
+     * Reads the schema version the file carries, on the runtime's own connection: the shortest proof that it still answers.
+     *
+     * @return the version
+     * @throws IOException when the database cannot be read
+     */
+    public int schemaVersion() throws IOException {
+        return this.read(connection -> {
+            try (var statement = connection.createStatement(); var row = statement.executeQuery("PRAGMA user_version")) {
+                return row.next() ? row.getInt(1) : 0;
+            }
+        });
+    }
+
+    /**
      * Captures a consistent read-only view on a separate connection, including committed WAL rows.
      * Does not share the runtime writer's connection or checkpoint/copy its live files.
      * @param read bounded immutable snapshot projection

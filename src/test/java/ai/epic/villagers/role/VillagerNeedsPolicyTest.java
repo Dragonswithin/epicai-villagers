@@ -19,7 +19,7 @@ import org.junit.jupiter.api.Test;
  * a resident with plenty of food and its stone tool wishes for nothing; and a
  * wooden hoe or sword leaves a want for the stone one, an axe's want reading like the rest.
  * The door wish prefers planks, then logs, and dirt last. Of a tool family a role keeps, the best tier is kept
- * and the lesser spared.
+ * and the lesser spared. What fills a wish is named by its kind where any of a kind will do.
  */
 final class VillagerNeedsPolicyTest {
     @Test
@@ -133,6 +133,13 @@ final class VillagerNeedsPolicyTest {
             new ItemKey("minecraft:stone_hoe"), 1), new ItemKey("minecraft:copper_hoe")), "copper before stone, as for swords");
         assertEquals(1, VillagerNeedsPolicy.spare("baker", two, stone), "a role that wants no pickaxe spares every one");
         assertEquals(1, VillagerNeedsPolicy.spare("baker", two, wooden));
+    }
+
+    @Test
+    void whatFillsAWishIsNamedByItsKindWhereAnyOfAKindWillDo() {
+        assertEquals("any food", VillagerNeedsPolicy.filledBy(VillagerNeedsPolicy.wishes("guard", Map.of()).getFirst()));
+        assertEquals("any hoe", VillagerNeedsPolicy.filledBy(tool("farmer")), "not the preferred stone one alone");
+        assertEquals("minecraft:shears", VillagerNeedsPolicy.filledBy(tool("weaver")), "only one item will do");
     }
 
     @Test

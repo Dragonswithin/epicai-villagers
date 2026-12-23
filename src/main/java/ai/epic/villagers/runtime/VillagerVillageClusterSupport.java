@@ -230,16 +230,27 @@ public final class VillagerVillageClusterSupport {
 
     /** The same bed-center mean for reconciled residents and an unattended village's recorded homes. */
     static Location averageCenter(final List<Member> cluster) {
+        final double[] middle = middle(cluster.stream().map(Member::owner).toList());
+        return new Location(cluster.getFirst().world(), middle[0], middle[1], middle[2]);
+    }
+
+    /**
+     * Finds the middle of a village, which every distance rule goes by: the mean of its beds.
+     *
+     * @param beds the village's beds, at least one
+     * @return its x, y and z
+     */
+    public static double[] middle(final Collection<VillageBedOwnerKey> beds) {
         double x = 0.0D;
         double y = 0.0D;
         double z = 0.0D;
-        for (Member member : cluster) {
-            x += member.owner().bedX() + 0.5D;
-            y += member.owner().bedY();
-            z += member.owner().bedZ() + 0.5D;
+        for (VillageBedOwnerKey bed : beds) {
+            x += bed.bedX() + 0.5D;
+            y += bed.bedY();
+            z += bed.bedZ() + 0.5D;
         }
-        final double count = cluster.size();
-        return new Location(cluster.getFirst().world(), x / count, y / count, z / count);
+        final double count = beds.size();
+        return new double[] {x / count, y / count, z / count};
     }
 
     /**

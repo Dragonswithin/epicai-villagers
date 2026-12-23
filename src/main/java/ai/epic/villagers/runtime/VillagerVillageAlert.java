@@ -9,6 +9,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Predicate;
 import org.bukkit.Location;
@@ -233,6 +234,26 @@ public final class VillagerVillageAlert {
     /** @return villages whose alarm is up after the last update */
     public Set<String> alarmedVillages() {
         return this.alarmed;
+    }
+
+    /**
+     * One village's raised alarm.
+     *
+     * @param raid whether a vanilla raid was under way in it at the last update
+     * @param holdsForTicks how many ticks longer it stands if nothing more is seen, 0 when only an update has yet to lower it
+     */
+    public record Alarm(boolean raid, long holdsForTicks) {
+    }
+
+    /**
+     * @param villageKey village cluster key
+     * @param currentTick server tick
+     * @return its alarm as the last update left it, empty while none is up
+     */
+    Optional<Alarm> alarm(final String villageKey, final long currentTick) {
+        return this.alarmed.contains(villageKey)
+            ? Optional.of(new Alarm(this.raided.contains(villageKey), Math.max(0L, this.alarmUntil.getOrDefault(villageKey, currentTick) - currentTick)))
+            : Optional.empty();
     }
 
     /** A witnessed native raid starts the same safety interval even while guards are at rest. */

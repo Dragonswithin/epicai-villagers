@@ -1,6 +1,7 @@
 package ai.epic.villagers.runtime;
 
 import java.util.Objects;
+import java.util.Optional;
 import java.util.logging.Level;
 import java.util.logging.LogRecord;
 import java.util.logging.Logger;
@@ -13,7 +14,8 @@ import java.util.logging.Logger;
  * <p>Live 2026-11-07 on the test server with no player online, these lines were about 30 a minute ("digs
  * nothing: it is not awake", "starts no field work", a runtime update each pass), so they are off
  * by default ({@code logging.activity} in {@code config.yml}) and an operator turns them on for a
- * test window with {@code /epicaivillagers activity-log on}, no restart needed; the choice is kept in the
+ * test window with {@code /epicaivillagers activity-log on}, no restart needed, as an AI assistant with full
+ * access may with {@code set_activity_log}; the choice is kept in the
  * database ({@link #keepChoiceIn}) and taken up again at the next start. Made by
  * {@code EpicAiVillagersPlugin} and handed to {@link VillagerRuntimeHost}; lifecycle, reconciliation, population and replacement lines keep the
  * plugin's logger. The switch is volatile, so the command may flip it while a pass logs; the
@@ -67,7 +69,17 @@ public final class VillagerActivityLogger extends Logger {
      */
     public void keepChoiceIn(final ai.epic.villagers.storage.VillagerDatabase database) throws java.io.IOException {
         this.kept = Objects.requireNonNull(database, "database");
-        database.meta(CHOICE).ifPresent(choice -> this.enabled = "on".equals(choice));
+        this.keptChoice().ifPresent(choice -> this.enabled = choice);
+    }
+
+    /**
+     * Reads what the next start will take up. A choice that {@link #setEnabled} could not keep is not in it.
+     *
+     * @return the kept choice, or empty while no operator has made one and {@code logging.activity} decides
+     * @throws java.io.IOException when the database cannot be read
+     */
+    public Optional<Boolean> keptChoice() throws java.io.IOException {
+        return this.kept == null ? Optional.empty() : this.kept.meta(CHOICE).map("on"::equals);
     }
 
     /** @param enabled whether activity lines below {@code WARNING} pass from now on, kept for the next start too */

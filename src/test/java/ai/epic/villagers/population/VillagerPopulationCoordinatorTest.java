@@ -22,7 +22,11 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.junit.jupiter.api.io.TempDir;
 
-/** Unit tests for {@link VillagerPopulationCoordinator} capacity fill through the Core API double. */
+/**
+ * Unit tests for {@link VillagerPopulationCoordinator} capacity fill through the Core API double: one missing bed is filled at a
+ * time, and never one that a living actor, a death debt, a pending provision or a resident on the roster holds, whatever Core
+ * lists of that resident.
+ */
 @ExtendWith(VillagerTestDatabase.class)
 final class VillagerPopulationCoordinatorTest {
     @Test
@@ -67,7 +71,7 @@ final class VillagerPopulationCoordinatorTest {
     }
 
     @Test
-    void aBedWhoseResidentIsAwayOnATripIsNeverFilled(@TempDir final Path directory, final VillagerDatabase database) throws Exception {
+    void aBedWhoseResidentCoreDoesNotListIsNeverFilled(@TempDir final Path directory, final VillagerDatabase database) throws Exception {
         final VillagerCoreApiFixture core = new VillagerCoreApiFixture();
         final VillagerWorldFixture world = new VillagerWorldFixture();
         for (int index = 0; index < 10; index++) {
@@ -78,14 +82,57 @@ final class VillagerPopulationCoordinatorTest {
             beds.add(world.location(index, 64, 0));
         }
         final Fixture fixture = new Fixture(directory, database, core, world, beds, List.of(), Map.of());
-        // Core lists no actor for the eleventh bed, but its resident is a trader on the road.
-        fixture.coordinator.keepingBedsOf(() -> java.util.Set.of(VillagerPhysicalBedScanner.bedSlotKey(beds.get(10))));
+        // Core lists no actor for the eleventh bed, but its resident is on the roster: a trader it lost on the road, or one an
+        // unpark could not bring back yet.
+        fixture.roster.put(resident(world, 10, "merchant", "male", "Russell"));
 
         final VillagerPopulationCoordinator.PopulationSummary observed = fixture.coordinator.tick(true);
 
         assertEquals(0, observed.missingBeds(), "the bed is taken, whatever Core lists");
+        assertEquals(11, observed.reservedBeds());
         assertEquals(0, fixture.coordinator.pendingCount());
         assertTrue(core.mannequins.requests.isEmpty(), "no second resident is made for it");
+    }
+
+    @Test
+    void aStoredProvisionForAnothersBedIsDroppedAndItsOwnIsFinished(@TempDir final Path directory, final VillagerDatabase database)
+        throws Exception {
+        final VillagerCoreApiFixture core = new VillagerCoreApiFixture();
+        final VillagerWorldFixture world = new VillagerWorldFixture();
+        for (int index = 0; index < 4; index++) {
+            world.set(index, 64, 0, org.bukkit.Material.RED_BED);
+        }
+        // The same profession and gender make the same owner key, so an ensure would have taken over Ada's body and row.
+        final VillagerPopulationProvision sameKey = provision(world, 0, "farmer", "female", "Pearl");
+        final VillagerPopulationProvision otherKey = provision(world, 1, "guard", "male", "Lou");
+        final VillagerPopulationProvision own = provision(world, 2, "farmer", "female", "Opal");
+        final VillagerPopulationProvision free = provision(world, 3, "farmer", "male", "Finn");
+        final Map<String, VillagerPopulationProvision> pending = new java.util.LinkedHashMap<>();
+        List.of(sameKey, otherKey, own, free).forEach(intent -> pending.put(intent.bedSlotKey(), intent));
+        final Fixture fixture = new Fixture(directory, database, core, world, List.of(), List.of(), pending);
+        final VillagerResident ada = resident(world, 0, "farmer", "female", "Ada");
+        final VillagerResident rhys = resident(world, 1, "farmer", "female", "Rhys");
+        fixture.roster.put(ada);
+        fixture.roster.put(rhys);
+        // Opal was recorded, and the server stopped before her provision was forgotten.
+        final VillagerResident opal = new VillagerResident(own.owner(), own.identityId(), "Opal", VillagerScheduleKind.STANDARD, 1L);
+        fixture.roster.put(opal);
+
+        assertEquals("population_provision_pending", fixture.coordinator.tick(true).code());
+        assertEquals(2, fixture.coordinator.pendingCount(), "the two for beds with another resident are gone");
+        assertEquals(List.of("Opal"), core.mannequins.submissions.stream().map(asked -> asked.presentation().displayName()).toList(),
+            "nobody was asked for under Ada's or Rhys's bed");
+        core.mannequins.complete(core.mannequins.requests.keySet().iterator().next());
+        fixture.coordinator.tick(true);
+        fixture.coordinator.tick(true);
+        core.mannequins.complete(List.copyOf(core.mannequins.requests.keySet()).getLast());
+        fixture.coordinator.tick(true);
+        assertEquals(0, fixture.coordinator.pendingCount());
+        assertEquals(ada, fixture.roster.byBedSlot(ada.bedSlotKey()).orElseThrow());
+        assertEquals(rhys, fixture.roster.byBedSlot(rhys.bedSlotKey()).orElseThrow());
+        assertEquals(own.identityId(), fixture.roster.byBedSlot(opal.bedSlotKey()).orElseThrow().identityId());
+        assertEquals(free.identityId(), fixture.roster.byBedSlot(free.bedSlotKey()).orElseThrow().identityId());
+        assertTrue(new VillagerPopulationProvisionStore(directory.resolve("provisions.yml")).load().isEmpty(), "on disk as well");
     }
 
     @Test
@@ -164,6 +211,18 @@ final class VillagerPopulationCoordinatorTest {
         assertEquals(2, VillageBedOwnerKey.parse(
             core.mannequins.submissions.getFirst().ownerKey()
         ).orElseThrow().bedX());
+    }
+
+    private static VillagerResident resident(final VillagerWorldFixture world, final int bedX, final String profession, final String gender,
+        final String name) {
+        return new VillagerResident(new VillageBedOwnerKey(world.worldId(), bedX, 64, 0, profession, gender), UUID.randomUUID(), name,
+            VillagerScheduleKind.STANDARD, 0L);
+    }
+
+    private static VillagerPopulationProvision provision(final VillagerWorldFixture world, final int bedX, final String profession,
+        final String gender, final String name) {
+        return new VillagerPopulationProvision(UUID.randomUUID(), new VillageBedOwnerKey(world.worldId(), bedX, 64, 0, profession, gender),
+            VillagerScheduleKind.STANDARD, name, 1_000L);
     }
 
     private static void registerResident(

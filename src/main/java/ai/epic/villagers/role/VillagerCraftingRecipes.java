@@ -204,7 +204,7 @@ public final class VillagerCraftingRecipes {
      * string (a fishing rod, a bow, a crossbow, a lead) makes it from wool when the crafter's pockets and its village
      * together hold the wool for all the string it lacks, and then gathers the wool it does not carry; with less wool
      * than that it gathers string, as it did before string had a recipe ("Sheep's wool can be crafted
-     * into string"; his earlier sources, spiders, cobwebs and trade, stay).
+     * into string"; the earlier sources, spiders, cobwebs and trade, stay).
      *
      * @param item an item with a recipe
      * @param amount how many the crafter should end up carrying, at least 1

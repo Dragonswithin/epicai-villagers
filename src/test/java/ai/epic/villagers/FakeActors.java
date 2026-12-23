@@ -58,6 +58,8 @@ public final class FakeActors implements ActorService {
     public final Map<ActorId, WorldPosition> rallyPoints = new HashMap<>();
     public final Set<ActorId> bedsClaimedElsewhere = new HashSet<>();
     public boolean listingFails;
+    /** Refuses every read as Core does until its registry has loaded. */
+    public boolean registryLoading;
     /** Makes {@link #rekey} fail, and the keys it gave. */
     public boolean rekeyFails;
     public final List<OwnerKey> rekeys = new ArrayList<>();
@@ -70,7 +72,7 @@ public final class FakeActors implements ActorService {
 
     @Override
     public ApiResult<ActorPage> list(final Optional<ActorId> afterExclusive, final int maxResults) {
-        if (this.listingFails) {
+        if (this.listingFails || this.registryLoading) {
             return failure(ApiOutcome.UNAVAILABLE, "actor_registry_not_ready", "initializing");
         }
         final List<ActorSummary> page = new ArrayList<>();
@@ -95,7 +97,7 @@ public final class FakeActors implements ActorService {
         final Optional<ActorId> afterExclusive,
         final int maxResults
     ) {
-        if (this.listingFails) {
+        if (this.listingFails || this.registryLoading) {
             return failure(ApiOutcome.UNAVAILABLE, "actor_registry_not_ready", "initializing");
         }
         this.controlledListings++;
@@ -125,6 +127,9 @@ public final class FakeActors implements ActorService {
 
     @Override
     public ApiResult<ActorSnapshot> snapshot(final ActorId actorId) {
+        if (this.registryLoading) {
+            return failure(ApiOutcome.UNAVAILABLE, "actor_registry_not_ready", "initializing");
+        }
         final ActorSnapshot snapshot = this.snapshots.get(actorId);
         return snapshot == null
             ? failure(ApiOutcome.NOT_FOUND, "actor_not_found", "actor is not registered")
@@ -133,6 +138,9 @@ public final class FakeActors implements ActorService {
 
     @Override
     public ApiResult<ActorSnapshot> byOwnerKey(final OwnerKey ownerKey) {
+        if (this.registryLoading) {
+            return failure(ApiOutcome.UNAVAILABLE, "actor_registry_not_ready", "initializing");
+        }
         return this.snapshots.values().stream()
             .filter(snapshot -> snapshot.ownerKey().equals(ownerKey))
             .findFirst()

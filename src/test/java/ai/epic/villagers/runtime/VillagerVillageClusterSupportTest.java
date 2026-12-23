@@ -44,6 +44,8 @@ final class VillagerVillageClusterSupportTest {
         assertNotEquals(keys.get(near.bedSlotKey()), keys.get(remote.bedSlotKey()));
         assertEquals(keys.get(near.bedSlotKey()), keys.get(spread.bedSlotKey()));
         assertEquals(24.25D, centers.get(near.actorId()).getX(), 0.001D);
+        org.junit.jupiter.api.Assertions.assertArrayEquals(new double[] {24.25D, 64.0D, 0.5D},
+            VillagerVillageClusterSupport.middle(List.of(near, chained, farther, spread)), 0.001D, "the same middle from the beds alone");
     }
 
     @Test

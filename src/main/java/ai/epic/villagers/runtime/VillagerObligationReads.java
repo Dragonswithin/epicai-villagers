@@ -37,8 +37,9 @@ import java.util.function.Function;
  * Core's API as every Villagers owner reads it, with what each character owes left out of its pockets
  * ({@link VillagerObligations#hidden}), so a player's goods, and store goods to be put back, are never spare, traded, used,
  * stored, eaten or given in relief; and the one unfiltered read of a body ({@link #body}) the ledger settles and hands back
- * by. Material-only callers use Core's committed quantities. Callers that need slots or a checkpoint retain the full
- * snapshot, with the same debt deduction applied to its aggregate counts. Server-thread only.
+ * by, which the AI tools show together with what of it is left out everywhere else ({@link #setAside}). Material-only
+ * callers use Core's committed quantities. Callers that need slots or a checkpoint retain the full snapshot, with the same
+ * debt deduction applied to its aggregate counts. Server-thread only.
  */
 final class VillagerObligationReads {
     private final VillagerObligations obligations;
@@ -51,13 +52,32 @@ final class VillagerObligationReads {
     }
 
     /**
-     * Reads everything an actor's body carries, nothing left out, for the ledger's own settling and hand-backs.
+     * Reads everything an actor's body carries, nothing left out, for the ledger's own settling and hand-backs, and to show.
      *
      * @param actorId the actor
      * @return its counts, empty while Core cannot read them or before Core's API is wrapped
      */
     Optional<Map<ItemKey, Integer>> body(final ActorId actorId) {
         return this.raw == null ? Optional.empty() : this.raw.aggregateCounts(actorId).value();
+    }
+
+    /**
+     * Reads what of {@link #body} every other read leaves out, for whoever shows the pockets whole.
+     *
+     * @param actorId the actor
+     * @return what it carries for a player or a store by item, never more than it carries; empty when that is nothing or its
+     *     body cannot be read
+     */
+    Map<ItemKey, Integer> setAside(final ActorId actorId) {
+        final Map<ItemKey, Integer> carried = this.body(actorId).orElse(Map.of());
+        final Map<ItemKey, Integer> aside = new HashMap<>();
+        this.identityOf.apply(actorId).map(this.obligations::hidden).orElse(Map.of()).forEach((item, amount) -> {
+            final int held = Math.min(amount, carried.getOrDefault(item, 0));
+            if (held > 0) {
+                aside.put(item, held);
+            }
+        });
+        return Map.copyOf(aside);
     }
 
     /**

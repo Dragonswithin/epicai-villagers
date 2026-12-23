@@ -69,6 +69,11 @@ final class VillagerCutOff {
             this.wades = wades;
         }
 
+        /** @return what the walk is to, for a line */
+        String words() {
+            return this.words;
+        }
+
         /** @return whether a walk for this may be asked once more with water allowed */
         boolean wades() {
             return this.wades;
@@ -112,6 +117,16 @@ final class VillagerCutOff {
      */
     boolean mayAsk(final ActorId actorId, final Purpose purpose, final long currentTick) {
         return currentTick >= this.until.getOrDefault(new Key(actorId, purpose), Long.MIN_VALUE);
+    }
+
+    /**
+     * @param actorId the resident
+     * @param purpose what the walk would be for
+     * @param currentTick server tick
+     * @return ticks until a walk for it may be asked again, 0 when it may be asked now ({@link #mayAsk})
+     */
+    long askedAgainIn(final ActorId actorId, final Purpose purpose, final long currentTick) {
+        return this.mayAsk(actorId, purpose, currentTick) ? 0L : this.until.get(new Key(actorId, purpose)) - currentTick;
     }
 
     /**

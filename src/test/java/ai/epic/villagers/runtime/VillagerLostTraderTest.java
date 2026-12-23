@@ -99,8 +99,8 @@ final class VillagerLostTraderTest {
         );
         // As the host wires them: the replacement owner spares a trader on the road, and the lost one is handed to it.
         replacements.sparingBodiless(traders::travelling);
-        final boolean[] known = {true};
-        traders.lostTraders(actorId -> known[0], actorId -> replacements.recordBodyMissing(actorId, "the road it was lost on"));
+        traders.lostTraders(actorId -> this.core.actors.snapshot(actorId).value().isPresent(),
+            actorId -> replacements.recordBodyMissing(actorId, "the road it was lost on"));
         this.catalog.observe("village-a", this.world.world(), List.of(
             new VillagerFeatureSighting(VillagerVillageFeatureKind.STORAGE, this.world.worldId(), 12, 64, 0)), 0L);
         this.catalog.observe("village-b", this.world.world(), List.of(
@@ -140,8 +140,8 @@ final class VillagerLostTraderTest {
         assertTrue(replacements.recordBodyMissing(owner.actorId(), "nowhere").isEmpty());
         assertTrue(replacements.pendingDebts().isEmpty());
 
-        // Core knows neither him nor his road, for ten awake minutes.
-        known[0] = false;
+        // Core knows neither him nor his road, for ten awake minutes: only the roster still has his actor's ID.
+        this.core.actors.snapshots.remove(owner.actorId());
         this.core.navigation.requests.clear();
         long tick = 240L + VillagerTravellingTraders.SETTLE_TICKS;
         for (; tick <= 240L + VillagerTravellingTraders.LOST_AFTER_AWAKE_TICKS + 80L; tick += 40L) {

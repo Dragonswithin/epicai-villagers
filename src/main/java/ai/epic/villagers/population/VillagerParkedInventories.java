@@ -35,14 +35,18 @@ import org.bukkit.configuration.file.YamlConfiguration;
  * <p>{@link VillagerResidentParking} {@link #keep}s a character's Core inventory snapshot before it
  * removes the actor, {@link #save}s the file ({@value #FILE_NAME}, written atomically) before the
  * first removal, and after the character's body is back asks for its {@link Entry#loadout}: the
- * equipment exactly as it was and every carried stack as a minimum, which Core tops up and never
+ * equipment slot by slot and every carried stack as a minimum, which Core tops up and never
  * adds on top of, so giving it back twice duplicates nothing. Entries are keyed by the character's
  * identity, so a different character never inherits one; an entry is {@link #forget forgotten} once
  * Core accepts it. After {@link #MAX_ATTEMPTS} refusals ({@link #refused}), it remains
  * durable for reconciliation and automatic offers stop. A saved in-flight marker also
  * stops automatic replay after an interrupted Core call. Ordinary pending entries for departed
- * characters are retired by the parking manager. A stack Core captured without its details comes back as plain
- * items ({@link Entry#detailLost}). Health and hunger are kept beside it, in {@link VillagerParkedBodies}.</p>
+ * characters are retired by the parking manager. Health and hunger are kept beside it, in
+ * {@link VillagerParkedBodies}.</p>
+ *
+ * <p>A stack comes back with what {@link ItemStackSnapshot} holds of it. Everything else is lost for good, such as the
+ * enchantments stored in an enchanted book, what is inside a container and the text of a book, although Core calls such a
+ * snapshot complete. A stack Core captured without its details comes back as plain items ({@link Entry#detailLost}).</p>
  *
  * <p>{@code VillagerTravellingTraders} keeps a second store of this kind for what each trader carried when it
  * last took the road ({@code trader-road-inventories.yml}). Parking reads the actual inventory first, including a
